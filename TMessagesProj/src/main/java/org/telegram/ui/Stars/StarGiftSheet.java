@@ -6612,6 +6612,16 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             return;
         }
 
+        if (savedStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift)) {
+            checkboxTextView.setText(getString(R.string.Gift2AddSenderName));
+            checkbox.setChecked(!savedStarGift.name_hidden, false);
+            sample_attributes = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSampleUpgradeAttributes(currentAccount, savedStarGift.gift);
+            long snCost = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUpgradeStarsCost(savedStarGift);
+            upgrade_form = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildUpgradePaymentForm(snCost);
+            openUpgradeAfter();
+            return;
+        }
+
         long paid_stars;
         long gift_id;
         boolean name_hidden;
@@ -7026,6 +7036,68 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void doUpgrade() {
         if (button.isLoading()) return;
+
+        if (savedStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift)) {
+            final long myUid = UserConfig.getInstance(currentAccount).getClientUserId();
+            final long cost = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUpgradeStarsCost(savedStarGift);
+            final long curBal = org.telegram.messenger.supernova.SuperNovaConfig.getSuperStarsBalance(myUid);
+            if (curBal < cost) {
+                getBulletinFactory()
+                        .createSimpleBulletin(R.raw.error, "SuperStars yetarli emas! Balans: " + curBal + " ⭐, kerak: " + cost + " ⭐")
+                        .ignoreDetach()
+                        .show();
+                return;
+            }
+            final String docId = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUserGiftDocId(savedStarGift);
+            if (TextUtils.isEmpty(docId)) {
+                return;
+            }
+            button.setLoading(true);
+            org.telegram.messenger.supernova.SuperNovaApiClient.upgradeNativeGift(
+                    currentAccount,
+                    docId,
+                    new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult>() {
+                        @Override
+                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult res) {
+                            button.setLoading(false);
+                            upgradedOnce = true;
+                            upgrade_form = null;
+                            sample_attributes = null;
+                            rolling = false;
+                            if (res != null && res.gift != null) {
+                                TL_stars.SavedStarGift upgraded = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, getDialogId());
+                                if (upgraded != null) {
+                                    savedStarGift = upgraded;
+                                    set(savedStarGift, giftsList);
+                                }
+                            }
+                            StarsController.getInstance(currentAccount).invalidateProfileGifts(getDialogId());
+                            switchPage(PAGE_INFO, true);
+                            if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
+                                LaunchActivity.instance.getFireworksOverlay().start(true);
+                            }
+                            int num = res != null && res.gift != null ? res.gift.upgradeNum : 1;
+                            getBulletinFactory()
+                                    .createSimpleBulletin(R.raw.star_premium_2, "Hadya kolleksiya (#" + num + ") darajasiga ko'tarildi! (-" + cost + " ⭐)")
+                                    .ignoreDetach()
+                                    .show();
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            button.setLoading(false);
+                            String msg = error != null && error.contains("insufficient_stars")
+                                    ? "SuperStars balansingiz yetarli emas!"
+                                    : "Upgrade xatoligi: " + error;
+                            getBulletinFactory()
+                                    .createSimpleBulletin(R.raw.error, msg)
+                                    .ignoreDetach()
+                                    .show();
+                        }
+                    }
+            );
+            return;
+        }
 
         long stars;
         String prepaid_upgrade_hash;

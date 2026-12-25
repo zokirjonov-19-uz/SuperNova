@@ -22,6 +22,7 @@ import org.telegram.messenger.FileLog;
 public class ReelsWebViewManager {
 
     private static final String REELS_URL = "https://www.instagram.com/reels/";
+    private static final String LOGIN_URL = "https://www.instagram.com/accounts/login/?next=%2Freels%2F";
     private static final String MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -51,6 +52,8 @@ public class ReelsWebViewManager {
             webView = new WebView(contextWrapper);
             webView.setBackgroundColor(Color.BLACK);
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
 
             WebSettings s = webView.getSettings();
             s.setJavaScriptEnabled(true);
@@ -79,11 +82,16 @@ public class ReelsWebViewManager {
                     Uri uri = request.getUrl();
                     if (uri == null) return false;
                     String scheme = uri.getScheme();
-                    if ("intent".equalsIgnoreCase(scheme) || "instagram".equalsIgnoreCase(scheme) || "market".equalsIgnoreCase(scheme)) {
+                    if ("intent".equalsIgnoreCase(scheme) || "instagram".equalsIgnoreCase(scheme) || "market".equalsIgnoreCase(scheme) || "fb".equalsIgnoreCase(scheme)) {
                         return true;
                     }
                     String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-                    if (host.contains("instagram.com") || host.contains("facebook.com") || host.contains("fbcdn.net") || host.contains("cdninstagram.com")) {
+                    if (host.contains("instagram.com")
+                            || host.contains("facebook.com")
+                            || host.contains("meta.com")
+                            || host.contains("fbcdn.net")
+                            || host.contains("cdninstagram.com")
+                            || host.contains("accounts.google.com")) {
                         return false;
                     }
                     return true;
@@ -150,6 +158,24 @@ public class ReelsWebViewManager {
         }
     }
 
+    public void openLogin() {
+        if (webView == null) {
+            preload();
+        }
+        if (webView != null) {
+            webView.loadUrl(LOGIN_URL);
+        }
+    }
+
+    public boolean isLoggedIn() {
+        try {
+            String cookies = CookieManager.getInstance().getCookie("https://www.instagram.com");
+            return cookies != null && cookies.contains("sessionid=");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public void reload() {
         if (webView == null) {
             preload();
@@ -197,11 +223,25 @@ public class ReelsWebViewManager {
 
     private void dismissAppUpsells(WebView view) {
         String js = "(function(){" +
-                "var sels=['a[href*=\"applink\"]','a[href*=\"open_in_app\"]','div[role=\"banner\"]'];" +
-                "sels.forEach(function(s){document.querySelectorAll(s).forEach(function(el){" +
-                "var t=(el.innerText||'').toLowerCase();" +
-                "if(t.indexOf('open app')>=0||t.indexOf('open in')>=0||t.indexOf('use the app')>=0){el.style.display='none';}" +
-                "});});})();";
+                "function clean(){" +
+                "  if (location.pathname.indexOf('/accounts/login') >= 0) return;" +
+                "  document.body.style.background='#000';" +
+                "  var btns=document.querySelectorAll('a,button,div[role=\"button\"],div[role=\"banner\"]');" +
+                "  btns.forEach(function(el){" +
+                "    var t=(el.innerText||'').trim().toLowerCase();" +
+                "    if(t==='open app'||t==='open in app'||t==='use the app'||t==='get the app'||t==='open instagram'){" +
+                "      var hdr=el.closest('header')||el.closest('nav')||el.parentElement;" +
+                "      if(hdr && hdr.getBoundingClientRect().height < 95 && hdr.getBoundingClientRect().top < 95){ hdr.style.display='none'; }" +
+                "      else { el.style.display='none'; }" +
+                "    }" +
+                "  });" +
+                "}" +
+                "clean();" +
+                "if(!window.__snReelsObs){" +
+                "  window.__snReelsObs=new MutationObserver(clean);" +
+                "  window.__snReelsObs.observe(document.documentElement,{childList:true,subtree:true});" +
+                "}" +
+                "})();";
         view.evaluateJavascript(js, null);
     }
 }

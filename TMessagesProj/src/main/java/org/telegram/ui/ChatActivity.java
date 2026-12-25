@@ -3043,6 +3043,25 @@ public class ChatActivity extends BaseFragment implements
 
         super.onFragmentCreate();
 
+        if (dialog_id != 0 && currentEncryptedChat == null) {
+            org.telegram.messenger.supernova.SuperNovaApiClient.syncChatCustomEmojis(currentAccount, dialog_id, () -> {
+                if (isFinishing || messages == null || messages.isEmpty()) return;
+                boolean anyChanged = false;
+                for (int i = 0; i < messages.size(); i++) {
+                    MessageObject m = messages.get(i);
+                    if (m != null && m.messageOwner != null && org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().applyCustomEmojis(currentAccount, m.messageOwner)) {
+                        m.updateMessageText();
+                        m.resetLayout();
+                        m.generateLayout(null);
+                        anyChanged = true;
+                    }
+                }
+                if (anyChanged) {
+                    updateVisibleRows();
+                }
+            });
+        }
+
         if (chatMode == MODE_PINNED) {
             ArrayList<MessageObject> messageObjects = new ArrayList<>();
             for (int a = 0, N = pinnedMessageIds.size(); a < N; a++) {

@@ -873,12 +873,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 if (id == -1) {
                     closePhoto(true, false);
                 } else if (id == 99 && currentMessageObject != null && parentActivity != null) {
-                    java.io.File f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
-                    if (f != null && f.exists()) {
-                        int type = currentMessageObject.isVideo() ? 1 : 0;
-                        org.telegram.messenger.MediaController.saveFile(f.getAbsolutePath(), parentActivity, type, null, null);
-                        android.widget.Toast.makeText(parentActivity, "Galereyaga saqlandi", android.widget.Toast.LENGTH_SHORT).show();
-                    }
+                    saveCurrentSecretMedia();
                 }
             }
         });
@@ -889,7 +884,8 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         containerView.addView(secretHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 80, Gravity.TOP | Gravity.RIGHT, 0, 48, 0, 0));
 
         secretDeleteTimer = new SecretDeleteTimer(activity);
-        containerView.addView(secretDeleteTimer, LayoutHelper.createFrame(119, 48, Gravity.TOP | Gravity.RIGHT, 0, 0, 48, 0));
+        containerView.addView(secretDeleteTimer, LayoutHelper.createFrame(72, 48, Gravity.TOP | Gravity.RIGHT, 0, 0, 56, 0));
+        actionBar.bringToFront();
 
         final VideoPlayerSeekBar.SeekBarDelegate seekBarDelegate = new VideoPlayerSeekBar.SeekBarDelegate() {
             @Override
@@ -1981,6 +1977,65 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
 
     public long getOpenTime() {
         return openTime;
+    }
+
+    private void saveCurrentSecretMedia() {
+        if (currentMessageObject == null || parentActivity == null) return;
+        try {
+            boolean video = currentMessageObject.isVideo();
+            java.io.File found = null;
+            if (currentMessageObject.messageOwner.attachPath != null && !currentMessageObject.messageOwner.attachPath.isEmpty()) {
+                java.io.File f = new java.io.File(currentMessageObject.messageOwner.attachPath);
+                if (f.exists() && f.length() > 0) found = f;
+            }
+            if (found == null) {
+                TLRPC.Document doc = currentMessageObject.getDocument();
+                if (doc != null) {
+                    java.io.File f = FileLoader.getInstance(currentAccount).getPathToAttach(doc, true);
+                    if (f != null && f.exists() && f.length() > 0) found = f;
+                }
+            }
+            if (found == null && currentMessageObject.photoThumbs != null && !currentMessageObject.photoThumbs.isEmpty()) {
+                TLRPC.PhotoSize sizeFull = FileLoader.getClosestPhotoSizeWithSize(currentMessageObject.photoThumbs, AndroidUtilities.getPhotoSize());
+                if (sizeFull != null) {
+                    java.io.File f = FileLoader.getInstance(currentAccount).getPathToAttach(sizeFull, true);
+                    if (f != null && f.exists() && f.length() > 0) found = f;
+                }
+            }
+            if (found == null) {
+                java.io.File f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
+                if (f != null && f.exists() && f.length() > 0) found = f;
+            }
+            if (found != null) {
+                String ext = video ? ".mp4" : ".jpg";
+                java.io.File copy = new java.io.File(AndroidUtilities.getCacheDir(), "supernova_ttl_" + System.currentTimeMillis() + ext);
+                try (java.io.FileInputStream in = new java.io.FileInputStream(found);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(copy)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                org.telegram.messenger.MediaController.saveFile(copy.getAbsolutePath(), parentActivity, video ? 1 : 0, copy.getName(), video ? "video/mp4" : "image/jpeg");
+                android.widget.Toast.makeText(parentActivity, "Galereyaga saqlandi ✅", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!video && centerImage != null) {
+                android.graphics.Bitmap bm = centerImage.getBitmap();
+                if (bm != null && !bm.isRecycled()) {
+                    java.io.File outFile = new java.io.File(AndroidUtilities.getCacheDir(), "supernova_ttl_" + System.currentTimeMillis() + ".jpg");
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                        bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, fos);
+                    }
+                    org.telegram.messenger.MediaController.saveFile(outFile.getAbsolutePath(), parentActivity, 0, outFile.getName(), "image/jpeg");
+                    android.widget.Toast.makeText(parentActivity, "Galereyaga saqlandi ✅", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            android.widget.Toast.makeText(parentActivity, "Media hali yuklanmoqda, qayta bosing", android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            FileLog.e("SuperNova TTL save failed", e);
+            android.widget.Toast.makeText(parentActivity, "Saqlashda xatolik: " + e.getMessage(), android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     public long getCloseTime() {

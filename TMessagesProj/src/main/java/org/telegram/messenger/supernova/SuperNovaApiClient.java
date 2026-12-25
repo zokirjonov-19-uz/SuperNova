@@ -55,16 +55,31 @@ public class SuperNovaApiClient {
 
     public static class ReceivedGift {
         public String id;
+        public long numericId;
         public String senderId;
         public String senderName;
+        public String receiverId;
         public String giftId;
+        public String tgGiftId;
+        public boolean isNativeTgGift;
         public String giftName;
         public String giftEmoji;
         public String animationUrl;
         public long pricePaid;
+        public long upgradeStars;
+        public boolean isUpgraded;
+        public int upgradeNum;
+        public int backdropIndex;
+        public String modelName;
+        public boolean unsaved;
         public String message;
         public boolean isAnonymous;
         public long createdAt;
+    }
+
+    public static class NativeGiftResult {
+        public long superstarsBalance;
+        public ReceivedGift gift;
     }
 
     public static class UserProfileData {
@@ -73,6 +88,7 @@ public class SuperNovaApiClient {
         public boolean isPremium;
         public long premiumUntil;
         public String badgeEmoji;
+        public long emojiStatusDocumentId;
         public boolean canUsePrivacy;
         public List<ReceivedGift> receivedGifts = new ArrayList<>();
     }
@@ -124,6 +140,32 @@ public class SuperNovaApiClient {
             throw new RuntimeException("HTTP " + code + ": " + sb.toString());
         }
         return sb.toString();
+    }
+
+    private static ReceivedGift parseReceivedGift(JsonObject g) {
+        ReceivedGift rg = new ReceivedGift();
+        rg.id = optStr(g, "id");
+        rg.numericId = optLong(g, "numericId");
+        rg.senderId = optStr(g, "senderId");
+        rg.senderName = optStr(g, "senderName");
+        rg.receiverId = optStr(g, "receiverId");
+        rg.giftId = optStr(g, "giftId");
+        rg.tgGiftId = optStr(g, "tgGiftId");
+        rg.isNativeTgGift = g.has("isNativeTgGift") && !g.get("isNativeTgGift").isJsonNull() && g.get("isNativeTgGift").getAsBoolean();
+        rg.giftName = optStr(g, "giftName");
+        rg.giftEmoji = optStr(g, "giftEmoji");
+        rg.animationUrl = optStr(g, "animationUrl");
+        rg.pricePaid = optLong(g, "pricePaid");
+        rg.upgradeStars = optLong(g, "upgradeStars");
+        rg.isUpgraded = g.has("isUpgraded") && !g.get("isUpgraded").isJsonNull() && g.get("isUpgraded").getAsBoolean();
+        rg.upgradeNum = (int) optLong(g, "upgradeNum");
+        rg.backdropIndex = (int) optLong(g, "backdropIndex");
+        rg.modelName = optStr(g, "modelName");
+        rg.unsaved = g.has("unsaved") && !g.get("unsaved").isJsonNull() && g.get("unsaved").getAsBoolean();
+        rg.message = optStr(g, "message");
+        rg.isAnonymous = g.has("isAnonymous") && !g.get("isAnonymous").isJsonNull() && g.get("isAnonymous").getAsBoolean();
+        rg.createdAt = optLong(g, "createdAt");
+        return rg;
     }
 
     public static void syncBootstrap(int account) {
@@ -180,6 +222,31 @@ public class SuperNovaApiClient {
                     }
                 }
 
+                Map<Long, SuperNovaConfig.EmojiStatusData> emojiStatuses = new HashMap<>();
+                if (json.has("userEmojiStatuses") && json.get("userEmojiStatuses").isJsonObject()) {
+                    for (Map.Entry<String, JsonElement> e : json.getAsJsonObject("userEmojiStatuses").entrySet()) {
+                        try {
+                            long uid = Long.parseLong(e.getKey());
+                            JsonObject eo = e.getValue().getAsJsonObject();
+                            SuperNovaConfig.EmojiStatusData d = new SuperNovaConfig.EmojiStatusData();
+                            String docStr = optStr(eo, "documentId");
+                            if (!TextUtils.isEmpty(docStr)) {
+                                d.documentId = Long.parseLong(docStr);
+                            }
+                            d.collectibleSlug = optStr(eo, "collectibleSlug");
+                            d.collectibleTitle = optStr(eo, "collectibleTitle");
+                            d.centerColor = (int) optLong(eo, "centerColor");
+                            d.edgeColor = (int) optLong(eo, "edgeColor");
+                            d.patternColor = (int) optLong(eo, "patternColor");
+                            d.textColor = (int) optLong(eo, "textColor");
+                            if (uid > 0 && d.documentId != 0) {
+                                emojiStatuses.put(uid, d);
+                            }
+                        } catch (Exception ignore) {
+                        }
+                    }
+                }
+
                 boolean isPrem = false;
                 long premUntil = 0;
                 long stars = 0;
@@ -198,7 +265,7 @@ public class SuperNovaApiClient {
                 final String finalBadge = badge;
                 final String finalMode = accessMode;
                 AndroidUtilities.runOnUIThread(() -> {
-                    SuperNovaConfig.updateBootstrapState(myId, finalPrem, finalUntil, finalStars, finalBadge, finalMode, premIds, badges);
+                    SuperNovaConfig.updateBootstrapState(myId, finalPrem, finalUntil, finalStars, finalBadge, finalMode, premIds, badges, emojiStatuses);
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
                 });
             } catch (Exception e) {
@@ -210,6 +277,174 @@ public class SuperNovaApiClient {
     public static void forceSyncBootstrap(int account) {
         lastBootstrapMs = 0L;
         syncBootstrap(account);
+    }
+
+    public static void updateEmojiStatus(int account, SuperNovaConfig.EmojiStatusData data) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                if (myId <= 0) return;
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                if (TextUtils.isEmpty(token)) return;
+                JsonObject req = new JsonObject();
+                req.addProperty("telegramId", String.valueOf(myId));
+                req.addProperty("documentId", data != null ? String.valueOf(data.documentId) : "0");
+                req.addProperty("collectibleSlug", data != null && data.collectibleSlug != null ? data.collectibleSlug : "");
+                req.addProperty("collectibleTitle", data != null && data.collectibleTitle != null ? data.collectibleTitle : "");
+                req.addProperty("centerColor", data != null ? data.centerColor : 0);
+                req.addProperty("edgeColor", data != null ? data.edgeColor : 0);
+                req.addProperty("patternColor", data != null ? data.patternColor : 0);
+                req.addProperty("textColor", data != null ? data.textColor : 0);
+                httpRequest("POST", "/api/v1/user/emoji-status", req.toString(), token);
+            } catch (Exception e) {
+                FileLog.e("SuperNova updateEmojiStatus failed", e);
+            }
+        });
+    }
+
+    public static void uploadCustomEmojis(int account, long peerId, int msgId, String textHash, int date, List<SuperNovaDatabase.CustomEmojiItem> items) {
+        if (items == null || items.isEmpty() || msgId <= 0) return;
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                if (myId <= 0) return;
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                if (TextUtils.isEmpty(token)) return;
+                JsonObject req = new JsonObject();
+                req.addProperty("senderId", String.valueOf(myId));
+                req.addProperty("peerId", String.valueOf(peerId));
+                req.addProperty("msgId", msgId);
+                req.addProperty("textHash", textHash == null ? "" : textHash);
+                req.addProperty("date", date);
+                JsonArray arr = new JsonArray();
+                for (SuperNovaDatabase.CustomEmojiItem it : items) {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("documentId", String.valueOf(it.documentId));
+                    o.addProperty("offset", it.offset);
+                    o.addProperty("length", it.length);
+                    arr.add(o);
+                }
+                req.add("entities", arr);
+                httpRequest("POST", "/api/v1/custom-emojis", req.toString(), token);
+            } catch (Exception e) {
+                FileLog.e("SuperNova uploadCustomEmojis failed", e);
+            }
+        });
+    }
+
+    public static void syncChatCustomEmojis(int account, long peerId, Runnable onUpdated) {
+        if (peerId == 0) return;
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                if (myId <= 0) return;
+                String resp = httpRequest("GET", "/api/v1/custom-emojis?my_id=" + myId + "&peer_id=" + peerId, null, null);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                if (json == null || !json.has("items") || !json.get("items").isJsonArray()) return;
+                int count = 0;
+                for (JsonElement el : json.getAsJsonArray("items")) {
+                    try {
+                        JsonObject o = el.getAsJsonObject();
+                        long sid = Long.parseLong(optStr(o, "senderId"));
+                        int mid = (int) optLong(o, "msgId");
+                        String th = optStr(o, "textHash");
+                        int mdate = (int) optLong(o, "date");
+                        List<SuperNovaDatabase.CustomEmojiItem> list = new ArrayList<>();
+                        if (o.has("entities") && o.get("entities").isJsonArray()) {
+                            for (JsonElement ee : o.getAsJsonArray("entities")) {
+                                JsonObject eo = ee.getAsJsonObject();
+                                long docId = Long.parseLong(optStr(eo, "documentId"));
+                                int off = (int) optLong(eo, "offset");
+                                int len = (int) optLong(eo, "length");
+                                if (docId != 0 && len > 0) {
+                                    list.add(new SuperNovaDatabase.CustomEmojiItem(docId, off, len));
+                                }
+                            }
+                        }
+                        if (!list.isEmpty()) {
+                            SuperNovaDatabase.getInstance().saveRemoteCustomEmojis(account, peerId, mid, sid, th, mdate, list);
+                            count++;
+                        }
+                    } catch (Exception ignore) {
+                    }
+                }
+                if (count > 0 && onUpdated != null) {
+                    AndroidUtilities.runOnUIThread(onUpdated);
+                }
+            } catch (Exception e) {
+                FileLog.e("SuperNova syncChatCustomEmojis failed", e);
+            }
+        });
+    }
+
+    public static void buyNativeGift(
+            int account,
+            long receiverId,
+            long tgGiftId,
+            String title,
+            long stars,
+            long upgradeStars,
+            boolean upgraded,
+            boolean anonymous,
+            String message,
+            Callback<NativeGiftResult> cb
+    ) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                UserConfig uc = UserConfig.getInstance(account);
+                long myId = uc.getClientUserId();
+                TLRPC.User me = uc.getCurrentUser();
+                String myName = me != null ? ((me.first_name != null ? me.first_name : "") + (me.last_name != null ? " " + me.last_name : "")).trim() : "SuperNova";
+                JsonObject req = new JsonObject();
+                req.addProperty("senderId", String.valueOf(myId));
+                req.addProperty("senderName", myName);
+                req.addProperty("receiverId", String.valueOf(receiverId));
+                req.addProperty("tgGiftId", String.valueOf(tgGiftId));
+                req.addProperty("title", TextUtils.isEmpty(title) ? "SuperNova Gift" : title);
+                req.addProperty("stars", Math.max(1L, stars));
+                req.addProperty("upgradeStars", Math.max(25L, upgradeStars));
+                req.addProperty("upgraded", upgraded);
+                req.addProperty("isAnonymous", anonymous);
+                req.addProperty("message", message == null ? "" : message);
+
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                String resp = httpRequest("POST", "/api/v1/native-gifts/buy", req.toString(), token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                NativeGiftResult res = new NativeGiftResult();
+                res.superstarsBalance = optLong(json, "superstarsBalance");
+                if (json.has("userGift") && json.get("userGift").isJsonObject()) {
+                    res.gift = parseReceivedGift(json.getAsJsonObject("userGift"));
+                }
+                SuperNovaConfig.setSuperStarsBalance(myId, res.superstarsBalance);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(res));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void upgradeNativeGift(int account, String userGiftId, Callback<NativeGiftResult> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("ownerId", String.valueOf(myId));
+                req.addProperty("userGiftId", userGiftId);
+
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                String resp = httpRequest("POST", "/api/v1/native-gifts/upgrade", req.toString(), token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                NativeGiftResult res = new NativeGiftResult();
+                res.superstarsBalance = optLong(json, "superstarsBalance");
+                if (json.has("userGift") && json.get("userGift").isJsonObject()) {
+                    res.gift = parseReceivedGift(json.getAsJsonObject("userGift"));
+                }
+                SuperNovaConfig.setSuperStarsBalance(myId, res.superstarsBalance);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(res));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
     }
 
     public static void getGifts(Callback<List<GiftItem>> cb) {
@@ -252,24 +487,17 @@ public class SuperNovaApiClient {
                 out.isPremium = p.has("isPremium") && p.get("isPremium").getAsBoolean();
                 out.premiumUntil = optLong(p, "premiumUntil");
                 out.badgeEmoji = optStr(p, "badgeEmoji");
+                try {
+                    String ed = optStr(p, "emojiStatusDocumentId");
+                    out.emojiStatusDocumentId = TextUtils.isEmpty(ed) ? 0L : Long.parseLong(ed);
+                } catch (Exception ignore) {
+                    out.emojiStatusDocumentId = 0L;
+                }
                 out.canUsePrivacy = p.has("canUsePrivacy") && p.get("canUsePrivacy").getAsBoolean();
                 if (p.has("receivedGifts") && p.get("receivedGifts").isJsonArray()) {
                     JsonArray arr = p.getAsJsonArray("receivedGifts");
                     for (JsonElement el : arr) {
-                        JsonObject g = el.getAsJsonObject();
-                        ReceivedGift rg = new ReceivedGift();
-                        rg.id = optStr(g, "id");
-                        rg.senderId = optStr(g, "senderId");
-                        rg.senderName = optStr(g, "senderName");
-                        rg.giftId = optStr(g, "giftId");
-                        rg.giftName = optStr(g, "giftName");
-                        rg.giftEmoji = optStr(g, "giftEmoji");
-                        rg.animationUrl = optStr(g, "animationUrl");
-                        rg.pricePaid = optLong(g, "pricePaid");
-                        rg.message = optStr(g, "message");
-                        rg.isAnonymous = g.has("isAnonymous") && g.get("isAnonymous").getAsBoolean();
-                        rg.createdAt = optLong(g, "createdAt");
-                        out.receivedGifts.add(rg);
+                        out.receivedGifts.add(parseReceivedGift(el.getAsJsonObject()));
                     }
                 }
                 AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));

@@ -4,11 +4,20 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.ui.Stars.StarsController;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -20,10 +29,28 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public class SuperNovaConfig {
 
+    public static class EmojiStatusData {
+        public long documentId;
+        public String collectibleSlug = "";
+        public String collectibleTitle = "";
+        public int centerColor;
+        public int edgeColor;
+        public int patternColor;
+        public int textColor;
+
+        public EmojiStatusData() {}
+
+        public EmojiStatusData(long documentId) {
+            this.documentId = documentId;
+        }
+    }
+
+    private static final Gson GSON = new Gson();
     private static final String PREFS = "supernova_prefs";
 
     private static final String KEY_PRIVACY_ACCESS_MODE = "privacy_access_mode";
     private static final String KEY_PREMIUM_IDS = "premium_user_ids";
+    private static final String KEY_EMOJI_STATUSES = "user_emoji_statuses_json";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_STARS_PREFIX = "stars_balance_";
     private static final String KEY_TOKEN_PREFIX = "device_token_";
@@ -47,6 +74,7 @@ public class SuperNovaConfig {
 
     private static final Set<Long> premiumUserIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Map<Long, String> userBadges = new ConcurrentHashMap<>();
+    private static final Map<Long, EmojiStatusData> userEmojiStatuses = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     private static volatile boolean initialized = false;
@@ -86,7 +114,41 @@ public class SuperNovaConfig {
                     }
                 }
             }
+            userEmojiStatuses.clear();
+            String emojiJson = p.getString(KEY_EMOJI_STATUSES, "");
+            if (!TextUtils.isEmpty(emojiJson)) {
+                try {
+                    JsonObject obj = GSON.fromJson(emojiJson, JsonObject.class);
+                    if (obj != null) {
+                        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                            try {
+                                long uid = Long.parseLong(e.getKey());
+                                EmojiStatusData d = GSON.fromJson(e.getValue(), EmojiStatusData.class);
+                                if (uid > 0 && d != null && d.documentId != 0) {
+                                    userEmojiStatuses.put(uid, d);
+                                }
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
             initialized = true;
+        }
+    }
+
+    private static void persistEmojiStatuses() {
+        if (ApplicationLoader.applicationContext == null) return;
+        try {
+            JsonObject obj = new JsonObject();
+            for (Map.Entry<Long, EmojiStatusData> e : userEmojiStatuses.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue().documentId != 0) {
+                    obj.add(String.valueOf(e.getKey()), GSON.toJsonTree(e.getValue()));
+                }
+            }
+            prefs().edit().putString(KEY_EMOJI_STATUSES, obj.toString()).apply();
+        } catch (Exception ignore) {
         }
     }
 
@@ -137,7 +199,23 @@ public class SuperNovaConfig {
     public static void setSuperStarsBalance(long userId, long balance) {
         if (userId <= 0) return;
         ensureLoaded();
-        prefs().edit().putLong(KEY_STARS_PREFIX + userId, Math.max(0L, balance)).apply();
+        long clamped = Math.max(0L, balance);
+        prefs().edit().putLong(KEY_STARS_PREFIX + userId, clamped).apply();
+        syncStarsControllerBalance(userId, clamped);
+    }
+
+    private static void syncStarsControllerBalance(long userId, long stars) {
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    UserConfig uc = UserConfig.getInstance(a);
+                    if (uc != null && uc.isClientActivated() && uc.getClientUserId() == userId) {
+                        StarsController.getInstance(a).updateBalance(TL_stars.StarsAmount.ofStars(stars));
+                    }
+                }
+            } catch (Exception ignore) {
+            }
+        });
     }
 
     public static String getBadgeEmoji(long userId) {
@@ -145,6 +223,54 @@ public class SuperNovaConfig {
         String cached = userBadges.get(userId);
         if (!TextUtils.isEmpty(cached)) return cached;
         return prefs().getString(KEY_BADGE_PREFIX + userId, "");
+    }
+
+    public static EmojiStatusData getUserEmojiStatus(long userId) {
+        if (userId <= 0) return null;
+        ensureLoaded();
+        return userEmojiStatuses.get(userId);
+    }
+
+    public static void setUserEmojiStatus(long userId, EmojiStatusData data) {
+        if (userId <= 0) return;
+        ensureLoaded();
+        if (data == null || data.documentId == 0) {
+            userEmojiStatuses.remove(userId);
+        } else {
+            userEmojiStatuses.put(userId, data);
+        }
+        persistEmojiStatuses();
+        notifyListeners();
+    }
+
+    public static void applyUserVisuals(TLRPC.User user) {
+        if (user == null || user.id <= 0) return;
+        ensureLoaded();
+        if (isAppPremium(user.id)) {
+            user.premium = true;
+        }
+        if (user.emoji_status == null || user.emoji_status instanceof TLRPC.TL_emojiStatusEmpty) {
+            EmojiStatusData d = userEmojiStatuses.get(user.id);
+            if (d != null && d.documentId != 0) {
+                if (!TextUtils.isEmpty(d.collectibleSlug)) {
+                    TLRPC.TL_emojiStatusCollectible c = new TLRPC.TL_emojiStatusCollectible();
+                    c.collectible_id = d.documentId;
+                    c.document_id = d.documentId;
+                    c.slug = d.collectibleSlug;
+                    c.title = TextUtils.isEmpty(d.collectibleTitle) ? "SuperNova" : d.collectibleTitle;
+                    c.center_color = d.centerColor;
+                    c.edge_color = d.edgeColor;
+                    c.pattern_color = d.patternColor;
+                    c.text_color = d.textColor;
+                    user.emoji_status = c;
+                } else {
+                    TLRPC.TL_emojiStatus st = new TLRPC.TL_emojiStatus();
+                    st.document_id = d.documentId;
+                    user.emoji_status = st;
+                }
+                user.flags |= 1073741824;
+            }
+        }
     }
 
     public static boolean isAppPremium(long userId) {
@@ -165,7 +291,8 @@ public class SuperNovaConfig {
             String badgeEmoji,
             String accessMode,
             Set<Long> allPremiumIds,
-            Map<Long, String> allBadges
+            Map<Long, String> allBadges,
+            Map<Long, EmojiStatusData> allEmojiStatuses
     ) {
         ensureLoaded();
         SharedPreferences.Editor ed = prefs().edit();
@@ -200,8 +327,46 @@ public class SuperNovaConfig {
         if (allBadges != null) {
             userBadges.putAll(allBadges);
         }
+        if (allEmojiStatuses != null) {
+            for (Map.Entry<Long, EmojiStatusData> e : allEmojiStatuses.entrySet()) {
+                if (e.getKey() != null && e.getKey() > 0 && e.getValue() != null && e.getValue().documentId != 0) {
+                    userEmojiStatuses.put(e.getKey(), e.getValue());
+                }
+            }
+        }
         ed.putStringSet(KEY_PREMIUM_IDS, idStrings);
         ed.apply();
+        persistEmojiStatuses();
+
+        if (userId > 0) {
+            syncStarsControllerBalance(userId, Math.max(0L, starsBalance));
+        }
+
+        // Apply visuals immediately to already-cached TLRPC.User objects
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    UserConfig uc = UserConfig.getInstance(a);
+                    if (uc == null || !uc.isClientActivated()) continue;
+                    MessagesController mc = MessagesController.getInstance(a);
+                    TLRPC.User me = uc.getCurrentUser();
+                    if (me != null) {
+                        applyUserVisuals(me);
+                    }
+                    for (Long uid : userEmojiStatuses.keySet()) {
+                        TLRPC.User u = mc.getUser(uid);
+                        if (u != null) applyUserVisuals(u);
+                    }
+                    for (Long uid : premiumUserIds) {
+                        TLRPC.User u = mc.getUser(uid);
+                        if (u != null) applyUserVisuals(u);
+                    }
+                    NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS | MessagesController.UPDATE_MASK_STATUS);
+                }
+            } catch (Exception ignore) {
+            }
+        });
+
         notifyListeners();
     }
 

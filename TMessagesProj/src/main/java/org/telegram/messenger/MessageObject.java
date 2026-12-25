@@ -2077,6 +2077,7 @@ public class MessageObject {
 
         currentAccount = accountNum;
         messageOwner = message;
+        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().applyCustomEmojis(currentAccount, messageOwner);
         replyMessageObject = replyToMessage;
         eventId = eid;
         wasUnread = !messageOwner.out && messageOwner.unread;

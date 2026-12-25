@@ -2453,7 +2453,32 @@ public class MessagesController extends BaseController implements NotificationCe
             TLRPC.User user = getUserConfig().getCurrentUser();
             if (user != null) {
                 user.emoji_status = new_emoji_status;
+                if (new_emoji_status != null && !(new_emoji_status instanceof TLRPC.TL_emojiStatusEmpty)) {
+                    user.flags |= 1073741824;
+                }
                 getNotificationCenter().postNotificationName(NotificationCenter.userEmojiStatusUpdated, user);
+            }
+            // SuperNova: persist profile emoji status locally & to backend so it never reverts
+            try {
+                long myUid = getUserConfig().getClientUserId();
+                org.telegram.messenger.supernova.SuperNovaConfig.EmojiStatusData snData = null;
+                if (new_emoji_status instanceof TLRPC.TL_emojiStatusCollectible) {
+                    TLRPC.TL_emojiStatusCollectible c = (TLRPC.TL_emojiStatusCollectible) new_emoji_status;
+                    snData = new org.telegram.messenger.supernova.SuperNovaConfig.EmojiStatusData(c.document_id);
+                    snData.collectibleSlug = c.slug != null ? c.slug : "";
+                    snData.collectibleTitle = c.title != null ? c.title : "";
+                    snData.centerColor = c.center_color;
+                    snData.edgeColor = c.edge_color;
+                    snData.patternColor = c.pattern_color;
+                    snData.textColor = c.text_color;
+                } else if (new_emoji_status instanceof TLRPC.TL_emojiStatus) {
+                    snData = new org.telegram.messenger.supernova.SuperNovaConfig.EmojiStatusData(((TLRPC.TL_emojiStatus) new_emoji_status).document_id);
+                } else if (newStatus instanceof TLRPC.TL_emojiStatus) {
+                    snData = new org.telegram.messenger.supernova.SuperNovaConfig.EmojiStatusData(((TLRPC.TL_emojiStatus) newStatus).document_id);
+                }
+                org.telegram.messenger.supernova.SuperNovaConfig.setUserEmojiStatus(myUid, snData);
+                org.telegram.messenger.supernova.SuperNovaApiClient.updateEmojiStatus(currentAccount, snData);
+            } catch (Exception ignore) {
             }
         } else {
             TLRPC.TL_channels_updateEmojiStatus req = new TLRPC.TL_channels_updateEmojiStatus();
@@ -2473,6 +2498,12 @@ public class MessagesController extends BaseController implements NotificationCe
         getConnectionsManager().sendRequest(r, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (myself) {
                 endSelfEdit();
+                TLRPC.User cur = getUserConfig().getCurrentUser();
+                if (cur != null) {
+                    org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(cur);
+                    getNotificationCenter().postNotificationName(NotificationCenter.userEmojiStatusUpdated, cur);
+                    getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS);
+                }
             }
             if (onDone != null) {
                 onDone.run();
@@ -4801,8 +4832,12 @@ public class MessagesController extends BaseController implements NotificationCe
         if (user == null) {
             return false;
         }
+        org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(user);
         fromCache = fromCache && user.id / 1000 != 333 && user.id != 777000;
         TLRPC.User oldUser = users.get(user.id);
+        if (oldUser != null) {
+            org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(oldUser);
+        }
         if (oldUser == user && !force) {
             return false;
         }

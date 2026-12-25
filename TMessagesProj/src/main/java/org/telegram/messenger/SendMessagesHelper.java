@@ -8329,6 +8329,19 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         final String attachPath = newMsgObj.attachPath;
                         final int existFlags;
                         boolean scheduledOnline = newMsgObj.date == 0x7FFFFFFE;
+                        // SuperNova: capture outgoing custom emoji entities before Telegram server strips them
+                        final java.util.List<org.telegram.messenger.supernova.SuperNovaDatabase.CustomEmojiItem> snOutgoingCustomEmojis = new java.util.ArrayList<>();
+                        if (newMsgObj.entities != null) {
+                            for (int ei = 0; ei < newMsgObj.entities.size(); ei++) {
+                                TLRPC.MessageEntity ent = newMsgObj.entities.get(ei);
+                                if (ent instanceof TLRPC.TL_messageEntityCustomEmoji) {
+                                    TLRPC.TL_messageEntityCustomEmoji ce = (TLRPC.TL_messageEntityCustomEmoji) ent;
+                                    if (ce.document_id != 0 && ce.length > 0) {
+                                        snOutgoingCustomEmojis.add(new org.telegram.messenger.supernova.SuperNovaDatabase.CustomEmojiItem(ce.document_id, ce.offset, ce.length));
+                                    }
+                                }
+                            }
+                        }
                         if (response instanceof TLRPC.TL_updateShortSentMessage) {
                             final TLRPC.TL_updateShortSentMessage res = (TLRPC.TL_updateShortSentMessage) response;
                             updateMediaPaths(msgObj, null, res.id, null, false, params);
@@ -8336,6 +8349,13 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             newMsgObj.local_id = newMsgObj.id = res.id;
                             newMsgObj.date = res.date;
                             newMsgObj.entities = res.entities;
+                            if (!snOutgoingCustomEmojis.isEmpty()) {
+                                long snDid = MessageObject.getDialogId(newMsgObj);
+                                long snUid = getUserConfig().getClientUserId();
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().saveCustomEmojis(currentAccount, snDid, newMsgObj.id, snUid, newMsgObj.message, newMsgObj.date, snOutgoingCustomEmojis);
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().applyCustomEmojis(currentAccount, newMsgObj);
+                                org.telegram.messenger.supernova.SuperNovaApiClient.uploadCustomEmojis(currentAccount, snDid, newMsgObj.id, org.telegram.messenger.supernova.SuperNovaDatabase.computeTextHash(newMsgObj.message), newMsgObj.date, snOutgoingCustomEmojis);
+                            }
                             newMsgObj.out = res.out;
                             if ((res.flags & 33554432) != 0) {
                                 newMsgObj.ttl_period = res.ttl_period;
@@ -8487,7 +8507,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     msgObj.messageOwner.ttl_period = message.ttl_period;
                                     msgObj.messageOwner.flags |= 33554432;
                                 }
+                                if (!snOutgoingCustomEmojis.isEmpty()) {
+                                    long snDid = MessageObject.getDialogId(message);
+                                    long snUid = getUserConfig().getClientUserId();
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().saveCustomEmojis(currentAccount, snDid, message.id, snUid, message.message, message.date, snOutgoingCustomEmojis);
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().applyCustomEmojis(currentAccount, message);
+                                    org.telegram.messenger.supernova.SuperNovaApiClient.uploadCustomEmojis(currentAccount, snDid, message.id, org.telegram.messenger.supernova.SuperNovaDatabase.computeTextHash(message.message), message.date, snOutgoingCustomEmojis);
+                                }
                                 msgObj.messageOwner.entities = message.entities;
+                                if (msgObj.messageOwner.entities != null && !msgObj.messageOwner.entities.isEmpty()) {
+                                    msgObj.messageOwner.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+                                }
                                 msgObj.messageOwner.quick_reply_shortcut_id = message.quick_reply_shortcut_id;
                                 if (msgObj.messageOwner.quick_reply_shortcut_id != 0) {
                                     msgObj.messageOwner.flags |= 1073741824;

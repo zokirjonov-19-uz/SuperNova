@@ -13,6 +13,11 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -25,6 +30,8 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
 
     private FrameLayout rootLayout;
     private FrameLayout webContainer;
+    private LinearLayout pill;
+    private TextView loginBtn;
 
     public ReelsActivity() {
         super();
@@ -42,31 +49,44 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
         rootLayout.setBackgroundColor(Color.BLACK);
 
         webContainer = new FrameLayout(context);
-        int topInset = AndroidUtilities.statusBarHeight;
-        int bottomInset = dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS);
-        rootLayout.addView(webContainer, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, topInset, 0, bottomInset
-        ));
+        // Use exact pixel FrameLayout.LayoutParams (NOT LayoutHelper.createFrame which multiplies by density!)
+        FrameLayout.LayoutParams webLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        );
+        webLp.topMargin = AndroidUtilities.statusBarHeight;
+        webLp.bottomMargin = AndroidUtilities.navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT + 8);
+        rootLayout.addView(webContainer, webLp);
 
-        // Subtle floating top-right utility pill
-        LinearLayout pill = new LinearLayout(context);
+        // Compact floating top-right utility bar
+        pill = new LinearLayout(context);
         pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setPadding(dp(10), dp(6), dp(10), dp(6));
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(8), dp(4), dp(8), dp(4));
         GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(0x99121426);
-        pillBg.setCornerRadius(dp(20));
+        pillBg.setColor(0xB8111322);
+        pillBg.setCornerRadius(dp(18));
         pill.setBackground(pillBg);
+
+        loginBtn = createPillButton(context, ReelsWebViewManager.getInstance().isLoggedIn() ? "IG ✓" : "Kirish");
+        loginBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        loginBtn.setTypeface(AndroidUtilities.bold());
+        loginBtn.setOnClickListener(v -> {
+            ReelsWebViewManager.getInstance().openLogin();
+            Toast.makeText(context, "Instagram akkauntiga kirish ochildi", Toast.LENGTH_SHORT).show();
+        });
+        pill.addView(loginBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
         TextView muteBtn = createPillButton(context, ReelsWebViewManager.getInstance().isMuted() ? "🔇" : "🔊");
         muteBtn.setOnClickListener(v -> {
             boolean m = ReelsWebViewManager.getInstance().toggleMute();
             muteBtn.setText(m ? "🔇" : "🔊");
         });
-        pill.addView(muteBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
+        pill.addView(muteBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
         TextView reloadBtn = createPillButton(context, "↻");
         reloadBtn.setOnClickListener(v -> ReelsWebViewManager.getInstance().reload());
-        pill.addView(reloadBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
+        pill.addView(reloadBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
         TextView contactsBtn = createPillButton(context, "👤");
         contactsBtn.setOnClickListener(v -> {
@@ -77,10 +97,33 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
         });
         pill.addView(contactsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
-        rootLayout.addView(pill, LayoutHelper.createFrame(
-                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.TOP | Gravity.RIGHT, 0, topInset + dp(10), dp(12), 0
-        ));
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.RIGHT
+        );
+        pillLp.topMargin = AndroidUtilities.statusBarHeight + dp(8);
+        pillLp.rightMargin = dp(10);
+        rootLayout.addView(pill, pillLp);
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            int topPx = Math.max(sys.top, AndroidUtilities.statusBarHeight);
+            int botPx = Math.max(sys.bottom, AndroidUtilities.navigationBarHeight) + dp(DialogsActivity.MAIN_TABS_HEIGHT + 8);
+            FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
+            if (wlp.topMargin != topPx || wlp.bottomMargin != botPx) {
+                wlp.topMargin = topPx;
+                wlp.bottomMargin = botPx;
+                webContainer.setLayoutParams(wlp);
+            }
+            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) pill.getLayoutParams();
+            int pillTop = topPx + dp(8);
+            if (plp.topMargin != pillTop) {
+                plp.topMargin = pillTop;
+                pill.setLayoutParams(plp);
+            }
+            return insets;
+        });
 
         attachWebView(context);
 
@@ -92,7 +135,7 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
         TextView tv = new TextView(context);
         tv.setText(label);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         tv.setPadding(dp(4), dp(2), dp(4), dp(2));
         return tv;
     }
@@ -101,7 +144,13 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
         if (webContainer == null) return;
         ReelsWebViewManager.getInstance().detachFromParent();
         WebView wv = ReelsWebViewManager.getInstance().getOrCreateWebView(context);
-        webContainer.addView(wv, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        webContainer.addView(wv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        if (loginBtn != null) {
+            loginBtn.setText(ReelsWebViewManager.getInstance().isLoggedIn() ? "IG ✓" : "Kirish");
+        }
     }
 
     @Override
@@ -121,7 +170,6 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
 
     @Override
     public void onFragmentDestroy() {
-        // Keep the singleton WebView alive! Only detach from this fragment view.
         ReelsWebViewManager.getInstance().pauseAudio();
         ReelsWebViewManager.getInstance().detachFromParent();
         super.onFragmentDestroy();

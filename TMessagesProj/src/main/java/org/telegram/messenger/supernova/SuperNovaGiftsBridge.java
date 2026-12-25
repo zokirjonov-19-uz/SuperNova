@@ -1,0 +1,277 @@
+package org.telegram.messenger.supernova;
+
+import android.text.TextUtils;
+
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stars;
+import org.telegram.ui.Stars.StarsController;
+
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class SuperNovaGiftsBridge {
+
+    private static final Map<Long, SuperNovaApiClient.ReceivedGift> metadataBySavedId = new ConcurrentHashMap<>();
+
+    private static final String[] BACKDROP_NAMES = {
+            "Cosmic Violet",
+            "Nebula Cyan",
+            "Aurora Gold",
+            "Emerald Star",
+            "Crimson Nova",
+            "Midnight Blue",
+            "Rose Quartz",
+            "Cyber Onyx"
+    };
+
+    private static final int[] CENTER_COLORS = {
+            0x7C3AED,
+            0x06B6D4,
+            0xF59E0B,
+            0x10B981,
+            0xEF4444,
+            0x3B82F6,
+            0xEC4899,
+            0x475569
+    };
+
+    private static final int[] EDGE_COLORS = {
+            0x312E81,
+            0x164E63,
+            0x92400E,
+            0x064E3B,
+            0x7F1D1D,
+            0x1E3A8A,
+            0x831843,
+            0x0F172A
+    };
+
+    private static final int[] PATTERN_COLORS = {
+            0xC4B5FD,
+            0x67E8F9,
+            0xFDE68A,
+            0x6EE7B7,
+            0xFCA5A5,
+            0x93C5FD,
+            0xF9A8D4,
+            0x94A3B8
+    };
+
+    private static final int[] TEXT_COLORS = {
+            0xEDE9FE,
+            0xCFFAFE,
+            0xFEF3C7,
+            0xD1FAE5,
+            0xFEE2E2,
+            0xDBEAFE,
+            0xFCE7F3,
+            0xE2E8F0
+    };
+
+    public static boolean isSuperNovaGift(TL_stars.SavedStarGift s) {
+        return s != null && s.saved_id < 0 && metadataBySavedId.containsKey(s.saved_id);
+    }
+
+    public static SuperNovaApiClient.ReceivedGift getMetadata(TL_stars.SavedStarGift s) {
+        if (s == null || s.saved_id >= 0) return null;
+        return metadataBySavedId.get(s.saved_id);
+    }
+
+    public static String getUserGiftDocId(TL_stars.SavedStarGift s) {
+        SuperNovaApiClient.ReceivedGift rg = getMetadata(s);
+        return rg != null ? rg.id : "";
+    }
+
+    public static long getUpgradeStarsCost(TL_stars.SavedStarGift s) {
+        SuperNovaApiClient.ReceivedGift rg = getMetadata(s);
+        if (rg != null && rg.upgradeStars > 0) {
+            return rg.upgradeStars;
+        }
+        return 25L;
+    }
+
+    private static TL_stars.StarGift resolveCatalogGift(int account, String tgGiftIdStr) {
+        StarsController sc = StarsController.getInstance(account);
+        long tgId = 0L;
+        if (!TextUtils.isEmpty(tgGiftIdStr)) {
+            try {
+                tgId = Long.parseLong(tgGiftIdStr);
+            } catch (Exception ignore) {
+            }
+        }
+        if (tgId != 0L) {
+            TL_stars.StarGift found = sc.getStarGift(tgId);
+            if (found != null && found.sticker != null) {
+                return found;
+            }
+        }
+        sc.loadStarGifts();
+        if (sc.gifts != null && !sc.gifts.isEmpty()) {
+            int idx = tgId != 0L ? (int) (Math.abs(tgId) % sc.gifts.size()) : 0;
+            TL_stars.StarGift g = sc.gifts.get(idx);
+            if (g != null && g.sticker != null) {
+                return g;
+            }
+            for (int i = 0; i < sc.gifts.size(); i++) {
+                if (sc.gifts.get(i) != null && sc.gifts.get(i).sticker != null) {
+                    return sc.gifts.get(i);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static TL_stars.TL_starGiftAttributeRarity makeRarity(int permille) {
+        TL_stars.TL_starGiftAttributeRarity r = new TL_stars.TL_starGiftAttributeRarity();
+        r.permille = permille;
+        return r;
+    }
+
+    public static TL_stars.starGiftAttributeBackdrop makeBackdrop(int index) {
+        int idx = ((index % BACKDROP_NAMES.length) + BACKDROP_NAMES.length) % BACKDROP_NAMES.length;
+        TL_stars.starGiftAttributeBackdrop b = new TL_stars.starGiftAttributeBackdrop();
+        b.backdrop_id = idx + 1;
+        b.name = BACKDROP_NAMES[idx];
+        b.center_color = CENTER_COLORS[idx];
+        b.edge_color = EDGE_COLORS[idx];
+        b.pattern_color = PATTERN_COLORS[idx];
+        b.text_color = TEXT_COLORS[idx];
+        b.rarity = makeRarity(15 + idx * 5);
+        return b;
+    }
+
+    public static TL_stars.SavedStarGift buildSavedStarGift(int account, SuperNovaApiClient.ReceivedGift rg, long profileOwnerId) {
+        if (rg == null || TextUtils.isEmpty(rg.id)) return null;
+        TL_stars.StarGift catalogGift = resolveCatalogGift(account, rg.tgGiftId);
+        if (catalogGift == null || catalogGift.sticker == null) {
+            return null;
+        }
+
+        long rawNum = rg.numericId > 0 ? rg.numericId : Math.abs((long) rg.id.hashCode()) + 1L;
+        long negSavedId = -rawNum;
+        metadataBySavedId.put(negSavedId, rg);
+
+        TL_stars.SavedStarGift saved = new TL_stars.SavedStarGift();
+        saved.saved_id = negSavedId;
+        saved.msg_id = -(int) Math.max(1L, rawNum % 1000000000L);
+        saved.flags |= 2048; // has saved_id
+        saved.date = rg.createdAt > 0 ? (int) (rg.createdAt / 1000L) : (int) (System.currentTimeMillis() / 1000L);
+        saved.name_hidden = rg.isAnonymous;
+        saved.unsaved = rg.unsaved;
+        saved.convert_stars = Math.max(1L, rg.pricePaid > 0 ? (rg.pricePaid * 85L) / 100L : 10L);
+        saved.prepaid_upgrade_hash = null;
+
+        if (!rg.isAnonymous && !TextUtils.isEmpty(rg.senderId)) {
+            try {
+                long sid = Long.parseLong(rg.senderId);
+                if (sid > 0) {
+                    TLRPC.TL_peerUser p = new TLRPC.TL_peerUser();
+                    p.user_id = sid;
+                    saved.from_id = p;
+                    saved.flags |= 2;
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        if (!TextUtils.isEmpty(rg.message)) {
+            TLRPC.TL_textWithEntities msg = new TLRPC.TL_textWithEntities();
+            msg.text = rg.message;
+            saved.message = msg;
+            saved.flags |= 4;
+        }
+
+        String title = !TextUtils.isEmpty(rg.giftName) ? rg.giftName : (!TextUtils.isEmpty(catalogGift.title) ? catalogGift.title : "SuperNova Gift");
+
+        if (rg.isUpgraded) {
+            saved.can_upgrade = false;
+            saved.upgrade_stars = 0;
+
+            TL_stars.TL_starGiftUnique unique = new TL_stars.TL_starGiftUnique();
+            unique.id = Math.abs(negSavedId);
+            unique.gift_id = catalogGift.id;
+            unique.title = title;
+            unique.num = Math.max(1, rg.upgradeNum);
+            unique.slug = "SuperNova-" + unique.num;
+            unique.availability_issued = Math.max(unique.num, 100);
+            unique.availability_total = 10000;
+            unique.flags |= 1; // has owner_id
+
+            long ownerUid = profileOwnerId;
+            if (ownerUid <= 0 && !TextUtils.isEmpty(rg.receiverId)) {
+                try {
+                    ownerUid = Long.parseLong(rg.receiverId);
+                } catch (Exception ignore) {
+                }
+            }
+            if (ownerUid > 0) {
+                TLRPC.TL_peerUser ownerPeer = new TLRPC.TL_peerUser();
+                ownerPeer.user_id = ownerUid;
+                unique.owner_id = ownerPeer;
+            }
+
+            TL_stars.starGiftAttributeModel model = new TL_stars.starGiftAttributeModel();
+            model.name = !TextUtils.isEmpty(rg.modelName) ? rg.modelName : "SuperNova Edition";
+            model.document = catalogGift.sticker;
+            model.rarity = makeRarity(15);
+
+            TL_stars.starGiftAttributeBackdrop backdrop = makeBackdrop(rg.backdropIndex);
+
+            unique.attributes = new ArrayList<>();
+            unique.attributes.add(model);
+            unique.attributes.add(backdrop);
+            saved.gift = unique;
+        } else {
+            saved.can_upgrade = true;
+            saved.upgrade_stars = 0; // triggers paid upgrade form in openUpgrade()
+            saved.flags |= 1024; // can_upgrade
+
+            TL_stars.TL_starGift regular = new TL_stars.TL_starGift();
+            regular.id = catalogGift.id;
+            regular.sticker = catalogGift.sticker;
+            regular.stars = rg.pricePaid > 0 ? rg.pricePaid : Math.max(15L, catalogGift.stars);
+            regular.convert_stars = saved.convert_stars;
+            regular.can_upgrade = true;
+            regular.upgrade_stars = rg.upgradeStars > 0 ? rg.upgradeStars : 25L;
+            regular.title = title;
+            regular.flags |= 8; // can_upgrade
+            saved.gift = regular;
+        }
+
+        return saved;
+    }
+
+    public static ArrayList<TL_stars.StarGiftAttribute> buildSampleUpgradeAttributes(int account, TL_stars.StarGift baseGift) {
+        ArrayList<TL_stars.StarGiftAttribute> list = new ArrayList<>();
+        TLRPC.Document doc = baseGift != null ? baseGift.getDocument() : null;
+        if (doc == null) {
+            StarsController sc = StarsController.getInstance(account);
+            if (sc.gifts != null && !sc.gifts.isEmpty() && sc.gifts.get(0) != null) {
+                doc = sc.gifts.get(0).sticker;
+            }
+        }
+        if (doc != null) {
+            TL_stars.starGiftAttributeModel model = new TL_stars.starGiftAttributeModel();
+            model.name = "SuperNova Edition";
+            model.document = doc;
+            model.rarity = makeRarity(15);
+            list.add(model);
+        }
+        for (int i = 0; i < BACKDROP_NAMES.length; i++) {
+            list.add(makeBackdrop(i));
+        }
+        return list;
+    }
+
+    public static TLRPC.TL_payments_paymentFormStarGift buildUpgradePaymentForm(long upgradeStars) {
+        TLRPC.TL_payments_paymentFormStarGift form = new TLRPC.TL_payments_paymentFormStarGift();
+        form.form_id = -System.currentTimeMillis();
+        form.invoice = new TLRPC.TL_invoice();
+        form.invoice.currency = "XTR";
+        TLRPC.TL_labeledPrice lp = new TLRPC.TL_labeledPrice();
+        lp.label = "SuperStars Upgrade";
+        lp.amount = Math.max(25L, upgradeStars);
+        form.invoice.prices.add(lp);
+        return form;
+    }
+}

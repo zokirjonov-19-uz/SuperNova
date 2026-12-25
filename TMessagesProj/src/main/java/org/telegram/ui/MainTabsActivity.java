@@ -392,6 +392,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
         tabs[INDEX_CONTACTS].setOnLongClickListener(v -> {
             ItemOptions o = ItemOptions.makeOptions(this, v);
+            o.add(R.drawable.msg_openprofile, "Instagram’ga kirish", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openLogin());
             o.add(R.drawable.msg_retry, "Reels yangilash", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().reload());
             o.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
                 Bundle cArgs = new Bundle();
@@ -1239,6 +1240,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         checkOptionalTabs();
         org.telegram.ui.supernova.ReelsWebViewManager.getInstance().preload();
         org.telegram.messenger.supernova.SuperNovaApiClient.syncBootstrap(currentAccount);
+        org.telegram.ui.Stars.StarsController.getInstance(currentAccount).loadStarGifts();
 
         return super.onFragmentCreate();
     }

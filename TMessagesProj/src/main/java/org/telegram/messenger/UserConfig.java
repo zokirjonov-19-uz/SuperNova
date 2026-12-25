@@ -262,6 +262,7 @@ public class UserConfig extends BaseController {
     public void setCurrentUser(TLRPC.User user) {
         synchronized (sync) {
             TLRPC.User oldUser = currentUser;
+            org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(user);
             currentUser = user;
             clientUserId = user.id;
             checkPremiumSelf(oldUser, user);

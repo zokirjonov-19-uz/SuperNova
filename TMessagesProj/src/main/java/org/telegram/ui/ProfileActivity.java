@@ -2676,6 +2676,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             listAdapter.notifyDataSetChanged();
         }
 
+        if (userId != 0 && !isSettings()) {
+            StarsController sc = StarsController.getInstance(currentAccount);
+            sc.loadStarGifts();
+            sc.getProfileGiftsList(userId).load();
+        }
         if (arguments.containsKey("preload_messages")) {
             getMessagesController().ensureMessagesLoaded(userId, 0, null);
         }

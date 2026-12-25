@@ -83,12 +83,12 @@ jobs:
           path: SuperNova.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.0.0
+      - name: Publish GitHub Release v1.0.1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 SuperNova.apk --clobber
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            gh release upload v1.0.1 SuperNova.apk --clobber
           else
-            gh release create v1.0.0 SuperNova.apk --title "SuperNova v1.0.0 (arm64-v8a)" --notes "SuperNova maxsus Android APK: Reels (Keep-Alive), SuperStars, Giftlar, App Premium va AyuGram Privacy."
+            gh release create v1.0.1 SuperNova.apk --title "SuperNova v1.0.1 (arm64-v8a)" --notes "SuperNova v1.0.1 yangilanishi: to'liq ekranli Reels + Instagram akkauntga kirish, doimiy Premium custom emojilar va profil emoji statusi, SuperStars bilan original Telegram Gift do'koni + profilda ko'rinish + Upgrade (Collectible), va 1 martalik rasmlarni saqlash tugmasi tuzatildi."
           fi

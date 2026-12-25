@@ -5,31 +5,70 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.text.TextUtils;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class SuperNovaDatabase extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "supernova_local_vault.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
+    private static final Gson GSON = new Gson();
 
     private static volatile SuperNovaDatabase instance;
 
     // Fast O(1) lookup cache for ChatMessageCell.onDraw: "account:dialogId:msgId"
     private static final Set<String> deletedKeysCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Set<String> editedKeysCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Map<String, List<CustomEmojiItem>> customEmojiByMsgCache = new ConcurrentHashMap<>();
+    private static final Map<String, List<CustomEmojiBucket>> customEmojiByHashCache = new ConcurrentHashMap<>();
     private static volatile boolean cacheLoaded = false;
+
+    public static class CustomEmojiItem {
+        public long documentId;
+        public int offset;
+        public int length;
+
+        public CustomEmojiItem() {}
+
+        public CustomEmojiItem(long documentId, int offset, int length) {
+            this.documentId = documentId;
+            this.offset = offset;
+            this.length = length;
+        }
+    }
+
+    public static class CustomEmojiBucket {
+        public int msgDate;
+        public List<CustomEmojiItem> items;
+
+        public CustomEmojiBucket(int msgDate, List<CustomEmojiItem> items) {
+            this.msgDate = msgDate;
+            this.items = items;
+        }
+    }
 
     public static class EditEntry {
         public final long editedAt;
@@ -61,6 +100,23 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
         return account + ":" + dialogId + ":" + msgId;
     }
 
+    public static String computeTextHash(String text) {
+        if (text == null) return "";
+        String norm = text.trim();
+        if (norm.isEmpty()) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(norm.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < dig.length; i++) {
+                sb.append(String.format("%02x", dig[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(norm.hashCode());
+        }
+    }
+
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL(
@@ -82,10 +138,20 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
                         "account INTEGER, dialog_id INTEGER, msg_id INTEGER, " +
                         "backup_path TEXT, PRIMARY KEY(account, dialog_id, msg_id))"
         );
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS custom_emojis (" +
+                        "account INTEGER, dialog_id INTEGER, msg_id INTEGER, " +
+                        "sender_id INTEGER, text_hash TEXT, msg_date INTEGER, " +
+                        "entities_json TEXT, PRIMARY KEY(account, dialog_id, msg_id))"
+        );
+        db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_ce_hash ON custom_emojis(sender_id, text_hash)"
+        );
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        onCreate(db);
     }
 
     private void preloadCacheAsync() {
@@ -103,11 +169,198 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
                         editedKeysCache.add(key(c.getInt(0), c.getLong(1), c.getInt(2)));
                     }
                 }
+                try (Cursor c = db.rawQuery("SELECT account, dialog_id, msg_id, sender_id, text_hash, msg_date, entities_json FROM custom_emojis", null)) {
+                    while (c.moveToNext()) {
+                        int acc = c.getInt(0);
+                        long did = c.getLong(1);
+                        int mid = c.getInt(2);
+                        long sid = c.getLong(3);
+                        String th = c.getString(4);
+                        int mdate = c.getInt(5);
+                        List<CustomEmojiItem> items = parseItemsJson(c.getString(6));
+                        if (!items.isEmpty()) {
+                            if (mid > 0) {
+                                customEmojiByMsgCache.put(key(acc, did, mid), items);
+                            }
+                            putHashCache(sid, th, mdate, items);
+                        }
+                    }
+                }
                 cacheLoaded = true;
             } catch (Exception e) {
                 FileLog.e("SuperNovaDB preload failed", e);
             }
         });
+    }
+
+    private static List<CustomEmojiItem> parseItemsJson(String json) {
+        List<CustomEmojiItem> out = new ArrayList<>();
+        if (TextUtils.isEmpty(json)) return out;
+        try {
+            JsonArray arr = GSON.fromJson(json, JsonArray.class);
+            if (arr != null) {
+                for (JsonElement el : arr) {
+                    JsonObject o = el.getAsJsonObject();
+                    long docId = o.has("documentId") ? o.get("documentId").getAsLong() : 0L;
+                    int offset = o.has("offset") ? o.get("offset").getAsInt() : 0;
+                    int length = o.has("length") ? o.get("length").getAsInt() : 0;
+                    if (docId != 0 && length > 0 && offset >= 0) {
+                        out.add(new CustomEmojiItem(docId, offset, length));
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        return out;
+    }
+
+    private static String serializeItemsJson(List<CustomEmojiItem> items) {
+        JsonArray arr = new JsonArray();
+        for (CustomEmojiItem it : items) {
+            JsonObject o = new JsonObject();
+            o.addProperty("documentId", it.documentId);
+            o.addProperty("offset", it.offset);
+            o.addProperty("length", it.length);
+            arr.add(o);
+        }
+        return arr.toString();
+    }
+
+    private static void putHashCache(long senderId, String textHash, int msgDate, List<CustomEmojiItem> items) {
+        if (senderId <= 0 || TextUtils.isEmpty(textHash) || items == null || items.isEmpty()) return;
+        String hk = senderId + ":" + textHash;
+        List<CustomEmojiBucket> buckets = customEmojiByHashCache.get(hk);
+        if (buckets == null) {
+            buckets = Collections.synchronizedList(new ArrayList<>());
+            customEmojiByHashCache.put(hk, buckets);
+        }
+        synchronized (buckets) {
+            for (CustomEmojiBucket b : buckets) {
+                if (Math.abs(b.msgDate - msgDate) <= 3) {
+                    b.items = items;
+                    return;
+                }
+            }
+            buckets.add(new CustomEmojiBucket(msgDate, items));
+            if (buckets.size() > 16) {
+                buckets.remove(0);
+            }
+        }
+    }
+
+    public void saveCustomEmojis(int account, long dialogId, int msgId, long senderId, String text, int msgDate, List<CustomEmojiItem> items) {
+        if (items == null || items.isEmpty()) return;
+        String th = computeTextHash(text);
+        if (msgId > 0) {
+            customEmojiByMsgCache.put(key(account, dialogId, msgId), new ArrayList<>(items));
+        }
+        putHashCache(senderId, th, msgDate, new ArrayList<>(items));
+        String json = serializeItemsJson(items);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put("account", account);
+                cv.put("dialog_id", dialogId);
+                cv.put("msg_id", msgId);
+                cv.put("sender_id", senderId);
+                cv.put("text_hash", th);
+                cv.put("msg_date", msgDate);
+                cv.put("entities_json", json);
+                getWritableDatabase().insertWithOnConflict("custom_emojis", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            } catch (Exception e) {
+                FileLog.e("SuperNovaDB saveCustomEmojis failed", e);
+            }
+        });
+    }
+
+    public void saveRemoteCustomEmojis(int account, long dialogId, int msgId, long senderId, String textHash, int msgDate, List<CustomEmojiItem> items) {
+        if (items == null || items.isEmpty()) return;
+        if (dialogId < 0 && msgId > 0) {
+            // Groups/channels share the exact same msg_id for all users
+            customEmojiByMsgCache.put(key(account, dialogId, msgId), new ArrayList<>(items));
+        }
+        putHashCache(senderId, textHash, msgDate, new ArrayList<>(items));
+        String json = serializeItemsJson(items);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put("account", account);
+                cv.put("dialog_id", dialogId);
+                cv.put("msg_id", msgId);
+                cv.put("sender_id", senderId);
+                cv.put("text_hash", textHash == null ? "" : textHash);
+                cv.put("msg_date", msgDate);
+                cv.put("entities_json", json);
+                getWritableDatabase().insertWithOnConflict("custom_emojis", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            } catch (Exception e) {
+                FileLog.e("SuperNovaDB saveRemoteCustomEmojis failed", e);
+            }
+        });
+    }
+
+    public boolean applyCustomEmojis(int account, TLRPC.Message msg) {
+        if (msg == null || TextUtils.isEmpty(msg.message)) return false;
+        long dialogId = MessageObject.getDialogId(msg);
+        List<CustomEmojiItem> items = null;
+        if (msg.id > 0) {
+            items = customEmojiByMsgCache.get(key(account, dialogId, msg.id));
+        }
+        if (items == null) {
+            long senderId = 0L;
+            if (msg.from_id instanceof TLRPC.TL_peerUser) {
+                senderId = msg.from_id.user_id;
+            } else if (msg.out) {
+                senderId = UserConfig.getInstance(account).getClientUserId();
+            } else if (dialogId > 0) {
+                senderId = dialogId;
+            }
+            if (senderId > 0) {
+                String th = computeTextHash(msg.message);
+                List<CustomEmojiBucket> buckets = customEmojiByHashCache.get(senderId + ":" + th);
+                if (buckets != null) {
+                    synchronized (buckets) {
+                        for (CustomEmojiBucket b : buckets) {
+                            if (b.msgDate == 0 || msg.date == 0 || Math.abs(b.msgDate - msg.date) <= 45) {
+                                items = b.items;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (items == null || items.isEmpty()) return false;
+
+        if (msg.entities == null) {
+            msg.entities = new ArrayList<>();
+        }
+        boolean modified = false;
+        int msgLen = msg.message.length();
+        for (CustomEmojiItem it : items) {
+            if (it.offset < 0 || it.length <= 0 || it.offset + it.length > msgLen) continue;
+            boolean exists = false;
+            for (int i = 0; i < msg.entities.size(); i++) {
+                TLRPC.MessageEntity existing = msg.entities.get(i);
+                if (existing instanceof TLRPC.TL_messageEntityCustomEmoji
+                        && existing.offset == it.offset
+                        && existing.length == it.length) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                TLRPC.TL_messageEntityCustomEmoji ce = new TLRPC.TL_messageEntityCustomEmoji();
+                ce.offset = it.offset;
+                ce.length = it.length;
+                ce.document_id = it.documentId;
+                msg.entities.add(ce);
+                modified = true;
+            }
+        }
+        if (modified) {
+            msg.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+        }
+        return modified;
     }
 
     public static boolean isDeleted(int account, long dialogId, int msgId) {
