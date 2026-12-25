@@ -65,7 +65,13 @@ jobs:
           SUPERNOVA_API_URL: ${{ secrets.SUPERNOVA_API_URL }}
         run: |
           chmod +x gradlew
-          ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone --parallel --stacktrace
+          set -o pipefail
+          if ! ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone --parallel --stacktrace 2>&1 | tee /tmp/gradle.log; then
+            grep -E "error:|FAILURE:|What went wrong|cannot find symbol" /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Locate built APK
         id: apk

@@ -3045,7 +3045,7 @@ public class ChatActivity extends BaseFragment implements
 
         if (dialog_id != 0 && currentEncryptedChat == null) {
             org.telegram.messenger.supernova.SuperNovaApiClient.syncChatCustomEmojis(currentAccount, dialog_id, () -> {
-                if (isFinishing || messages == null || messages.isEmpty()) return;
+                if (isFinished || isFinishing() || messages == null || messages.isEmpty()) return;
                 boolean anyChanged = false;
                 for (int i = 0; i < messages.size(); i++) {
                     MessageObject m = messages.get(i);
