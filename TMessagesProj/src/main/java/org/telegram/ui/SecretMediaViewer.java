@@ -876,7 +876,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                     java.io.File f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
                     if (f != null && f.exists()) {
                         int type = currentMessageObject.isVideo() ? 1 : 0;
-                        MediaController.saveFile(f.getAbsolutePath(), parentActivity, type, null, null);
+                        org.telegram.messenger.MediaController.saveFile(f.getAbsolutePath(), parentActivity, type, null, null);
                         android.widget.Toast.makeText(parentActivity, "Galereyaga saqlandi", android.widget.Toast.LENGTH_SHORT).show();
                     }
                 }
