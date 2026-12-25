@@ -15769,6 +15769,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 currentTimeString = TextUtils.concat(formatString(R.string.MessageScheduledRepeatSeconds, period), ", ", currentTimeString);
             }
         }
+        if (currentMessageObject != null && org.telegram.messenger.supernova.SuperNovaDatabase.isDeleted(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId())) {
+            currentTimeString = TextUtils.concat("🗑 ", currentTimeString != null ? currentTimeString : "");
+        }
         timeTextWidth = timeWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentTimeString, 0, currentTimeString == null ? 0 : currentTimeString.length()));
         if (currentMessageObject.scheduled && currentMessageObject.messageOwner.date == 0x7FFFFFFE || currentMessageObject.notime) {
             timeWidth -= dp(8);
@@ -17551,7 +17554,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
 
-        final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+        int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+        if (currentMessageObject != null && org.telegram.messenger.supernova.SuperNovaDatabase.isDeleted(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId())) {
+            sponosoredAlpha = (int) (sponosoredAlpha * 0.65f);
+        }
         if (sponosoredAlpha == 0) {
             return;
         }

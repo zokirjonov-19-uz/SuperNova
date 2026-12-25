@@ -15464,10 +15464,69 @@ public class MessagesStorage extends BaseController {
         AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.quickRepliesUpdated));
     }
 
+    public String getMessageTextSync(long dialogId, int msgId) {
+        SQLiteCursor c = null;
+        try {
+            c = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_v2 WHERE uid = %d AND mid = %d", dialogId, msgId));
+            if (c.next()) {
+                NativeByteBuffer data = c.byteBufferValue(0);
+                if (data != null) {
+                    TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                    data.reuse();
+                    if (m != null && m.message != null) {
+                        return m.message;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        } finally {
+            if (c != null) c.dispose();
+        }
+        return null;
+    }
+
     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
         try {
+            if (mode == 0 && messages != null && !messages.isEmpty()
+                    && org.telegram.messenger.supernova.SuperNovaConfig.isSaveDeletedActive(currentAccount)
+                    && !org.telegram.messenger.supernova.SuperNovaConfig.isManualPurgeInProgress()) {
+                String idsSn = TextUtils.join(",", messages);
+                SQLiteCursor snCursor = null;
+                try {
+                    if (dialogId != 0) {
+                        snCursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, mid, data FROM messages_v2 WHERE mid IN(%s) AND uid = %d", idsSn, dialogId));
+                    } else {
+                        snCursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, mid, data FROM messages_v2 WHERE mid IN(%s) AND is_channel = 0", idsSn));
+                    }
+                    while (snCursor.next()) {
+                        long didSn = snCursor.longValue(0);
+                        int midSn = snCursor.intValue(1);
+                        String backupPath = "";
+                        if (org.telegram.messenger.supernova.SuperNovaConfig.isSaveDeletedMediaActive(currentAccount)) {
+                            NativeByteBuffer snBuf = snCursor.byteBufferValue(2);
+                            if (snBuf != null) {
+                                TLRPC.Message snMsg = TLRPC.Message.TLdeserialize(snBuf, snBuf.readInt32(false), false);
+                                snMsg.readAttachPath(snBuf, getUserConfig().clientUserId);
+                                snBuf.reuse();
+                                java.io.File src = FileLoader.getInstance(currentAccount).getPathToMessage(snMsg);
+                                if (src != null && src.exists()) {
+                                    backupPath = org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().backupMediaFile(src, "del_" + currentAccount + "_" + didSn + "_" + midSn + "_" + src.getName());
+                                }
+                            }
+                        }
+                        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().markDeleted(currentAccount, didSn, midSn, backupPath);
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                } finally {
+                    if (snCursor != null) snCursor.dispose();
+                }
+                AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL));
+                return new ArrayList<>();
+            }
             if (getUserConfig().getClientUserId() == dialogId) {
                 database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
             }

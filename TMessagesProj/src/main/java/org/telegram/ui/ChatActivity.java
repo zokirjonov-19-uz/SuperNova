@@ -1248,6 +1248,8 @@ public class ChatActivity extends BaseFragment implements
 
     public final static int OPTION_RETRY = 0;
     public final static int OPTION_DELETE = 1;
+    public final static int OPTION_SUPERNOVA_EDIT_HISTORY = 9981;
+    public final static int OPTION_SUPERNOVA_PURGE_DELETED = 9982;
     public final static int OPTION_FORWARD = 2;
     public final static int OPTION_COPY = 3;
     public final static int OPTION_SAVE_TO_GALLERY = 4;
@@ -35018,6 +35020,23 @@ public class ChatActivity extends BaseFragment implements
                 });
                 break;
             }
+            case OPTION_SUPERNOVA_EDIT_HISTORY: {
+                if (selectedObject != null && getContext() != null) {
+                    showDialog(new org.telegram.ui.supernova.SuperNovaEditHistorySheet(getContext(), currentAccount, dialog_id, selectedObject.getId()));
+                }
+                break;
+            }
+            case OPTION_SUPERNOVA_PURGE_DELETED: {
+                java.util.List<Integer> snIds = org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getDeletedMessageIdsForDialog(currentAccount, dialog_id);
+                if (!snIds.isEmpty()) {
+                    ArrayList<Integer> toDel = new ArrayList<>(snIds);
+                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().clearDeletedForDialog(currentAccount, dialog_id);
+                    org.telegram.messenger.supernova.SuperNovaConfig.withManualPurge(() ->
+                            getMessagesController().deleteMessages(toDel, null, null, dialog_id, (int) getTopicId(), false, 0, true)
+                    );
+                }
+                break;
+            }
             case OPTION_DELETE: {
                 if (getParentActivity() == null) {
                     selectedObject = null;
@@ -47881,6 +47900,16 @@ public class ChatActivity extends BaseFragment implements
             items.add(getString(R.string.WelcomeMessageRevert));
             options.add(OPTION_WELCOME_REVERT);
             icons.add(R.drawable.outline_revert_24);
+        }
+        if (selectedObject != null && org.telegram.messenger.supernova.SuperNovaDatabase.hasEditHistory(currentAccount, dialog_id, selectedObject.getId())) {
+            items.add("Tahrirlash tarixi");
+            options.add(OPTION_SUPERNOVA_EDIT_HISTORY);
+            icons.add(R.drawable.msg_info);
+        }
+        if (!org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getDeletedMessageIdsForDialog(currentAccount, dialog_id).isEmpty()) {
+            items.add("O‘chirilganlarni tozalash");
+            options.add(OPTION_SUPERNOVA_PURGE_DELETED);
+            icons.add(R.drawable.msg_delete);
         }
     }
 

@@ -811,7 +811,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(null));
         }
 
-        if (!getMessagesController().premiumFeaturesBlocked()) {
+        items.add(SettingCell.Factory.of(9901, 0xFF7C3AED, 0xFF4F46E5, R.drawable.settings_premium, "SuperNova Privacy & Ghost", "Ghost Rejim, Anti-Delete, bir martalik media"));
+        long snBal = org.telegram.messenger.supernova.SuperNovaConfig.getSuperStarsBalance(getUserConfig().getClientUserId());
+        items.add(SettingCell.Factory.of(9902, 0xFFF59E0B, 0xFFD97706, R.drawable.settings_stars, "SuperStars & Giftlar", null, snBal + " ⭐"));
+        if (!getMessagesController().premiumFeaturesBlocked() && !org.telegram.messenger.supernova.SuperNovaConfig.isAppPremium(getUserConfig().getClientUserId())) {
             items.add(SettingCell.Factory.of(11, 0xFFB659FF, 0xFF617CFF, R.drawable.settings_premium, getString(R.string.TelegramPremium)));
         }
         if (getMessagesController().starsPurchaseAvailable()) {
@@ -935,6 +938,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 presentSettingFragment(new LanguageSelectActivity());
                 break;
 
+            case 9901:
+                presentSettingFragment(new org.telegram.ui.supernova.SuperNovaSettingsActivity());
+                break;
+            case 9902:
+                showDialog(new org.telegram.ui.supernova.SuperNovaStoreSheet(getContext(), currentAccount, 0L));
+                break;
             case 11:
                 presentSettingFragment(new PremiumPreviewFragment("settings"));
                 break;

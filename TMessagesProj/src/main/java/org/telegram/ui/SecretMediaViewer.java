@@ -482,7 +482,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 return;
             }
             ArrayList<Integer> markAsDeletedMessages = (ArrayList<Integer>) args[0];
-            if (markAsDeletedMessages.contains(currentMessageObject.getId())) {
+            if (!org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount) && markAsDeletedMessages.contains(currentMessageObject.getId())) {
                 if (isVideo && !videoWatchedOneTime) {
                     closeVideoAfterWatch = true;
                 } else {
@@ -514,7 +514,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             }
         } else if (id == NotificationCenter.updateMessageMedia) {
             TLRPC.Message message = (TLRPC.Message) args[0];
-            if (currentMessageObject.getId() == message.id) {
+            if (!org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount) && currentMessageObject.getId() == message.id) {
                 if (isVideo && !videoWatchedOneTime) {
                     closeVideoAfterWatch = true;
                 } else {
@@ -865,11 +865,20 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setTitleRightMargin(dp(70));
         containerView.addView(actionBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        org.telegram.ui.ActionBar.ActionBarMenu snMenu = actionBar.createMenu();
+        snMenu.addItem(99, R.drawable.msg_download);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     closePhoto(true, false);
+                } else if (id == 99 && currentMessageObject != null && parentActivity != null) {
+                    java.io.File f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
+                    if (f != null && f.exists()) {
+                        int type = currentMessageObject.isVideo() ? 1 : 0;
+                        MediaController.saveFile(f.getAbsolutePath(), parentActivity, type, null, null);
+                        android.widget.Toast.makeText(parentActivity, "Galereyaga saqlandi", android.widget.Toast.LENGTH_SHORT).show();
+                    }
                 }
             }
         });
@@ -880,7 +889,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         containerView.addView(secretHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 80, Gravity.TOP | Gravity.RIGHT, 0, 48, 0, 0));
 
         secretDeleteTimer = new SecretDeleteTimer(activity);
-        containerView.addView(secretDeleteTimer, LayoutHelper.createFrame(119, 48, Gravity.TOP | Gravity.RIGHT, 0, 0, 0, 0));
+        containerView.addView(secretDeleteTimer, LayoutHelper.createFrame(119, 48, Gravity.TOP | Gravity.RIGHT, 0, 0, 48, 0));
 
         final VideoPlayerSeekBar.SeekBarDelegate seekBarDelegate = new VideoPlayerSeekBar.SeekBarDelegate() {
             @Override
@@ -965,7 +974,10 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-        windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        if (!org.telegram.messenger.supernova.SuperNovaConfig.isBypassRestrictionsActive(currentAccount)
+                && !org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount)) {
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        }
         AndroidUtilities.logFlagSecure();
         centerImage.setParentView(containerView);
         centerImage.setForceCrossfade(true);
@@ -1381,7 +1393,13 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
 
         //messageObject.messageOwner.destroyTime = (int) (System.currentTimeMillis() / 1000 + ConnectionsManager.getInstance().getTimeDifference()) + 4;
 
-        ignoreDelete = messageObject.messageOwner.ttl == 0x7FFFFFFF;
+        ignoreDelete = messageObject.messageOwner.ttl == 0x7FFFFFFF || org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount);
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount)) {
+            java.io.File snTtlFile = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+            if (snTtlFile != null && snTtlFile.exists()) {
+                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().saveTtlBackup(currentAccount, messageObject.getDialogId(), messageObject.getId(), snTtlFile);
+            }
+        }
         this.onClose = onClose;
 
         currentProvider = provider;

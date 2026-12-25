@@ -421,6 +421,38 @@ public class ConnectionsManager extends BaseController {
     }
 
     private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isDisableAdsActive(currentAccount) && object instanceof TLRPC.TL_messages_getSponsoredMessages) {
+            if (onComplete != null) {
+                Utilities.stageQueue.postRunnable(() -> onComplete.run(new TLRPC.TL_messages_sponsoredMessagesEmpty(), null));
+            }
+            return;
+        }
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostDontReadActive(currentAccount)
+                && !org.telegram.messenger.supernova.SuperNovaConfig.isAllowReadBypass(object)
+                && (object instanceof TLRPC.TL_messages_readHistory
+                    || object instanceof TLRPC.TL_channels_readHistory
+                    || object instanceof TLRPC.TL_messages_readEncryptedHistory
+                    || object instanceof TLRPC.TL_messages_readDiscussion)) {
+            return;
+        }
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isKeepOneTimeMediaActive(currentAccount)
+                && (object instanceof TLRPC.TL_messages_readMessageContents
+                    || object instanceof TLRPC.TL_channels_readMessageContents)) {
+            return;
+        }
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostDontTypeActive(currentAccount)
+                && (object instanceof TLRPC.TL_messages_setTyping
+                    || object instanceof TLRPC.TL_messages_setEncryptedTyping)) {
+            return;
+        }
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostStoriesActive(currentAccount)
+                && object instanceof org.telegram.tgnet.tl.TL_stories.TL_stories_readStories) {
+            return;
+        }
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostOfflineActive(currentAccount)
+                && object instanceof org.telegram.tgnet.tl.TL_account.updateStatus) {
+            ((org.telegram.tgnet.tl.TL_account.updateStatus) object).offline = true;
+        }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }

@@ -4635,6 +4635,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isChatNoForwards(TLRPC.Chat chat) {
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isBypassRestrictionsActive(currentAccount)) {
+            return false;
+        }
         if (chat == null) {
             return false;
         }
@@ -4660,6 +4663,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isUserNoForwards(TLRPC.UserFull userFull) {
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isBypassRestrictionsActive(currentAccount)) {
+            return false;
+        }
         if (userFull == null) {
             return false;
         }
@@ -7482,7 +7488,11 @@ public class MessagesController extends BaseController implements NotificationCe
                 getMessagesStorage().markMessagesAsDeleted(dialogId, messages, true, forAll, 0, topicId);
                 getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, channelId, messages, null);
             }
-            getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, scheduled, false, movedToScheduled, movedToScheduledMessageId);
+            if (scheduled || quickReplies || welcomeMessages || !org.telegram.messenger.supernova.SuperNovaConfig.isSaveDeletedActive(currentAccount) || org.telegram.messenger.supernova.SuperNovaConfig.isManualPurgeInProgress()) {
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, scheduled, false, movedToScheduled, movedToScheduledMessageId);
+            } else {
+                getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+            }
         } else {
             if (taskRequest instanceof TLRPC.TL_channels_deleteMessages) {
                 channelId = ((TLRPC.TL_channels_deleteMessages) taskRequest).channel.channel_id;
@@ -15781,7 +15791,11 @@ public class MessagesController extends BaseController implements NotificationCe
     protected void deleteMessagesByPush(long dialogId, ArrayList<Integer> ids, long channelId) {
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             AndroidUtilities.runOnUIThread(() -> {
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, channelId, false);
+                if (!org.telegram.messenger.supernova.SuperNovaConfig.isSaveDeletedActive(currentAccount) || org.telegram.messenger.supernova.SuperNovaConfig.isManualPurgeInProgress()) {
+                    getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, channelId, false);
+                } else {
+                    getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                }
                 if (channelId == 0) {
                     for (int b = 0, size2 = ids.size(); b < size2; b++) {
                         Integer id = ids.get(b);
@@ -17699,6 +17713,12 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
 
                 MessageObject.getDialogId(message);
+                if (org.telegram.messenger.supernova.SuperNovaConfig.isSaveEditedActive(currentAccount) && message.message != null && !message.message.isEmpty()) {
+                    String snOldText = getMessagesStorage().getMessageTextSync(message.dialog_id, message.id);
+                    if (snOldText != null && !snOldText.isEmpty() && !snOldText.equals(message.message)) {
+                        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().recordEdit(currentAccount, message.dialog_id, message.id, snOldText);
+                    }
+                }
 
                 ConcurrentHashMap<Long, Integer> read_max = message.out ? dialogs_read_outbox_max : dialogs_read_inbox_max;
                 Integer value = read_max.get(message.dialog_id);

@@ -74,6 +74,9 @@ public class FlagSecureReason {
     }
 
     public static boolean isSecuredNow(Window window) {
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isBypassRestrictionsActive(UserConfig.selectedAccount)) {
+            return false;
+        }
         return currentSecureReasons != null && currentSecureReasons.get(window) != null;
     }
 

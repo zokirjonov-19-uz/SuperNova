@@ -167,8 +167,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3SourceColor = new GlassSourceColor();
 
         // the pages are made by these two, and checkOptionalTabs() keeps them, the tabs and the pages together
-        newsTabShown = getMessagesController().newsFeedAllowed();
-        callsTabShown = getMessagesController().callsTabShown();
+        newsTabShown = false;
+        callsTabShown = false;
 
         Bulletin.Delegate delegate = new Bulletin.Delegate() {
             @Override
@@ -334,12 +334,18 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         checkReplacedFragments(false);
 
         showAccountChangeHint();
+        org.telegram.messenger.supernova.SuperNovaApiClient.syncBootstrap(currentAccount);
+        if (viewPager != null && viewPager.getCurrentPosition() != positionNewsOrContacts()) {
+            org.telegram.ui.supernova.ReelsWebViewManager.getInstance().pauseAudio();
+        }
     }
 
     private void checkContactsTabBadge() {
         if (tabsView == null || tabs[INDEX_CONTACTS] == null) {
             return;
         }
+        tabs[INDEX_CONTACTS].setCounter(null, true, false);
+        if (true) return;
         if (newsTabShown) {
             tabs[INDEX_CONTACTS].setCounter(null, true, false);
             return;
@@ -358,6 +364,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     @Override
     public void onPause() {
         super.onPause();
+        org.telegram.ui.supernova.ReelsWebViewManager.getInstance().pauseAudio();
         if (accountSwitchHint != null) {
             accountSwitchHint.hide();
         }
@@ -376,13 +383,35 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs = new GlassTabView[INDEX_PROFILE + 1];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_NEWS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.NEWS, R.string.NewsTitle);
-        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.REELS, R.string.MainTabsContacts);
+        tabs[INDEX_CONTACTS].setText("Reels");
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
-        tabs[INDEX_CONTACTS].setOnLongClickListener(this::openContactsSelector);
+        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> {
+            ItemOptions o = ItemOptions.makeOptions(this, v);
+            o.add(R.drawable.msg_retry, "Reels yangilash", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().reload());
+            o.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
+                Bundle cArgs = new Bundle();
+                cArgs.putBoolean("needPhonebook", true);
+                cArgs.putBoolean("needFinishFragment", false);
+                presentFragment(new ContactsActivity(cArgs));
+            });
+            o.add(R.drawable.msg_delete, "Instagram sessiyasini tozalash", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().clearSession());
+            o.show();
+            return true;
+        });
+        tabs[INDEX_SETTINGS].setOnLongClickListener(v -> {
+            if (!org.telegram.messenger.supernova.SuperNovaConfig.canUsePrivacy(currentAccount)) {
+                android.widget.Toast.makeText(getContext(), "Ghost rejim faqat App Premium uchun", android.widget.Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            boolean on = org.telegram.messenger.supernova.SuperNovaConfig.toggleGhostQuick(currentAccount);
+            android.widget.Toast.makeText(getContext(), on ? "👻 Ghost rejim yoqildi" : "👻 Ghost rejim o‘chirildi", android.widget.Toast.LENGTH_SHORT).show();
+            return true;
+        });
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
         tabs[INDEX_PROFILE].setOnLongClickListener(this::openAccountSelector);
 
@@ -806,6 +835,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             setGestureSelectedOverride(0, false);
         }
         blur3_invalidateBlur();
+        if (viewPager != null) {
+            if (viewPager.getCurrentPosition() == positionNewsOrContacts()) {
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().resumeAudio();
+            } else {
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().pauseAudio();
+            }
+        }
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
@@ -892,7 +928,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             args.putBoolean("needPhonebook", true);
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
-            return new ContactsActivity(args);
+            return new org.telegram.ui.supernova.ReelsActivity(args);
         } else if (position == POSITION_CALLS_OR_SETTINGS) {
             if (callsTabShown) {
                 Bundle args = new Bundle();
@@ -1097,8 +1133,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     /** News or Contacts, Calls or Settings: the tabs and their pages follow the news_feed app config and the user's Calls tab setting. */
     private void checkOptionalTabs() {
-        final boolean news = getMessagesController().newsFeedAllowed();
-        final boolean calls = getMessagesController().callsTabShown();
+        final boolean news = false;
+        final boolean calls = false;
         final boolean newsChanged = news != newsTabShown, callsChanged = calls != callsTabShown;
         if (!newsChanged && !callsChanged) {
             return;
@@ -1201,6 +1237,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         // newsTabShown and callsTabShown are set in the constructor (Chats may already be placed); a change since then
         // goes through checkOptionalTabs(), which moves the pages with them
         checkOptionalTabs();
+        org.telegram.ui.supernova.ReelsWebViewManager.getInstance().preload();
+        org.telegram.messenger.supernova.SuperNovaApiClient.syncBootstrap(currentAccount);
 
         return super.onFragmentCreate();
     }

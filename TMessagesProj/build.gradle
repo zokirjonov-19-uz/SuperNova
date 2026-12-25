@@ -162,6 +162,13 @@ android {
 
         multiDexEnabled true
 
+        def snAppId = System.getenv("TG_API_ID") ?: "4"
+        def snAppHash = System.getenv("TG_API_HASH") ?: "014b35b6184100b085b0d0572f9b5103"
+        def snApiUrl = System.getenv("SUPERNOVA_API_URL") ?: "https://supernova-api-1050587609054.asia-east1.run.app"
+        buildConfigField "int", "SUPERNOVA_TG_APP_ID", snAppId
+        buildConfigField "String", "SUPERNOVA_TG_APP_HASH", "\"${snAppHash}\""
+        buildConfigField "String", "SUPERNOVA_API_URL", "\"${snApiUrl}\""
+
         externalNativeBuild {
             cmake {
                 version '3.22.1'

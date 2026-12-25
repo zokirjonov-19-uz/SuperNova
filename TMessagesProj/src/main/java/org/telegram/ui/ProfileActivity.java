@@ -3262,6 +3262,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 //                        return;
 //                    }
                     presentFragment(new PeerColorActivity(0).startOnProfile().setOnApplied(ProfileActivity.this));
+                } else if (id == 9977) {
+                    showDialog(new org.telegram.ui.supernova.SuperNovaProfileGiftsSheet(getContext(), currentAccount, userId));
                 } else if (id == copy_link_profile) {
                     TLRPC.User user = getMessagesController().getUser(userId);
                     if (AndroidUtilities.addToClipboard(getMessagesController().linkPrefix + "/" + UserObject.getPublicUsername(user))) {
@@ -13019,6 +13021,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (user == null) {
                 return;
             }
+            otherItem.addSubItem(9977, R.drawable.msg_gift_premium, "SuperNova Giftlar");
             if (UserObject.isUserSelf(user)) {
                 if (myProfile) {
                     if (actionsView != null) {

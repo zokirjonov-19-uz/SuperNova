@@ -3885,7 +3885,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 waitingForCallback.remove(key);
                 finalKeys.remove(key);
             }), ConnectionsManager.RequestFlagFailOnServerErrors);
+            if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostReadOnReplyActive(currentAccount)) {
+                org.telegram.messenger.supernova.SuperNovaConfig.allowReadForDialogTemporarily(dialogId);
+            }
             getMessagesController().markDialogAsRead(dialogId, msgId, msgId, 0, false, 0, 0, true, 0);
+            if (org.telegram.messenger.supernova.SuperNovaConfig.isGhostOfflineActive(currentAccount)) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    org.telegram.tgnet.tl.TL_account.updateStatus st = new org.telegram.tgnet.tl.TL_account.updateStatus();
+                    st.offline = true;
+                    getConnectionsManager().sendRequest(st, null);
+                }, 1500);
+            }
         });
     }
 

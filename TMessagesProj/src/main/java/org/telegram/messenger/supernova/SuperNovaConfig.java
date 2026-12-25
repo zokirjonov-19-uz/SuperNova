@@ -1,0 +1,362 @@
+package org.telegram.messenger.supernova;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stories;
+
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class SuperNovaConfig {
+
+    private static final String PREFS = "supernova_prefs";
+
+    private static final String KEY_PRIVACY_ACCESS_MODE = "privacy_access_mode";
+    private static final String KEY_PREMIUM_IDS = "premium_user_ids";
+    private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_STARS_PREFIX = "stars_balance_";
+    private static final String KEY_TOKEN_PREFIX = "device_token_";
+    private static final String KEY_PREMIUM_UNTIL_PREFIX = "premium_until_";
+    private static final String KEY_BADGE_PREFIX = "badge_";
+
+    // AyuGram / Privacy toggles
+    private static final String KEY_GHOST_MASTER = "ghost_master";
+    private static final String KEY_GHOST_DONT_READ = "ghost_dont_read";
+    private static final String KEY_GHOST_DONT_TYPE = "ghost_dont_type";
+    private static final String KEY_GHOST_OFFLINE = "ghost_offline";
+    private static final String KEY_GHOST_STORIES = "ghost_stories";
+    private static final String KEY_GHOST_READ_ON_REPLY = "ghost_read_on_reply";
+    private static final String KEY_SAVE_DELETED = "save_deleted_messages";
+    private static final String KEY_SAVE_EDITED = "save_edited_history";
+    private static final String KEY_SAVE_DELETED_MEDIA = "save_deleted_media";
+    private static final String KEY_KEEP_ONETIME_MEDIA = "keep_onetime_media";
+    private static final String KEY_BYPASS_RESTRICTIONS = "bypass_restrictions";
+    private static final String KEY_DISABLE_ADS = "disable_sponsored_ads";
+    private static final String KEY_TIME_WITH_SECONDS = "time_with_seconds";
+
+    private static final Set<Long> premiumUserIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Map<Long, String> userBadges = new ConcurrentHashMap<>();
+    private static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+
+    private static volatile boolean initialized = false;
+    private static volatile String privacyAccessMode = "premium_only";
+    private static volatile boolean manualPurgeInProgress = false;
+    private static volatile long allowReadBypassUntilMs = 0L;
+    private static volatile long allowReadBypassDialogId = 0L;
+
+    public static String getApiBaseUrl() {
+        String url = BuildConfig.SUPERNOVA_API_URL;
+        if (TextUtils.isEmpty(url)) {
+            return "";
+        }
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    private static SharedPreferences prefs() {
+        Context ctx = ApplicationLoader.applicationContext;
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static void ensureLoaded() {
+        if (initialized || ApplicationLoader.applicationContext == null) {
+            return;
+        }
+        synchronized (SuperNovaConfig.class) {
+            if (initialized) return;
+            SharedPreferences p = prefs();
+            privacyAccessMode = p.getString(KEY_PRIVACY_ACCESS_MODE, "premium_only");
+            Set<String> saved = p.getStringSet(KEY_PREMIUM_IDS, Collections.emptySet());
+            premiumUserIds.clear();
+            if (saved != null) {
+                for (String s : saved) {
+                    try {
+                        premiumUserIds.add(Long.parseLong(s));
+                    } catch (Exception ignore) {
+                    }
+                }
+            }
+            initialized = true;
+        }
+    }
+
+    public static void addListener(Runnable listener) {
+        listeners.addIfAbsent(listener);
+    }
+
+    public static void removeListener(Runnable listener) {
+        listeners.remove(listener);
+    }
+
+    public static void notifyListeners() {
+        for (Runnable r : listeners) {
+            try {
+                r.run();
+            } catch (Exception ignore) {
+            }
+        }
+    }
+
+    public static String getDeviceId() {
+        ensureLoaded();
+        SharedPreferences p = prefs();
+        String id = p.getString(KEY_DEVICE_ID, "");
+        if (TextUtils.isEmpty(id)) {
+            id = UUID.randomUUID().toString();
+            p.edit().putString(KEY_DEVICE_ID, id).apply();
+        }
+        return id;
+    }
+
+    public static String getDeviceToken(long userId) {
+        ensureLoaded();
+        return prefs().getString(KEY_TOKEN_PREFIX + userId, "");
+    }
+
+    public static void setDeviceToken(long userId, String token) {
+        if (userId <= 0 || TextUtils.isEmpty(token)) return;
+        ensureLoaded();
+        prefs().edit().putString(KEY_TOKEN_PREFIX + userId, token).apply();
+    }
+
+    public static long getSuperStarsBalance(long userId) {
+        ensureLoaded();
+        return prefs().getLong(KEY_STARS_PREFIX + userId, 0L);
+    }
+
+    public static void setSuperStarsBalance(long userId, long balance) {
+        if (userId <= 0) return;
+        ensureLoaded();
+        prefs().edit().putLong(KEY_STARS_PREFIX + userId, Math.max(0L, balance)).apply();
+    }
+
+    public static String getBadgeEmoji(long userId) {
+        ensureLoaded();
+        String cached = userBadges.get(userId);
+        if (!TextUtils.isEmpty(cached)) return cached;
+        return prefs().getString(KEY_BADGE_PREFIX + userId, "");
+    }
+
+    public static boolean isAppPremium(long userId) {
+        if (userId <= 0) return false;
+        ensureLoaded();
+        if (!premiumUserIds.contains(userId)) {
+            return false;
+        }
+        long until = prefs().getLong(KEY_PREMIUM_UNTIL_PREFIX + userId, 0L);
+        return until == 0L || until > System.currentTimeMillis();
+    }
+
+    public static void updateBootstrapState(
+            long userId,
+            boolean isUserPremium,
+            long premiumUntil,
+            long starsBalance,
+            String badgeEmoji,
+            String accessMode,
+            Set<Long> allPremiumIds,
+            Map<Long, String> allBadges
+    ) {
+        ensureLoaded();
+        SharedPreferences.Editor ed = prefs().edit();
+        privacyAccessMode = "all_users".equals(accessMode) ? "all_users" : "premium_only";
+        ed.putString(KEY_PRIVACY_ACCESS_MODE, privacyAccessMode);
+
+        premiumUserIds.clear();
+        Set<String> idStrings = new HashSet<>();
+        if (allPremiumIds != null) {
+            for (Long id : allPremiumIds) {
+                if (id != null && id > 0) {
+                    premiumUserIds.add(id);
+                    idStrings.add(String.valueOf(id));
+                }
+            }
+        }
+        if (userId > 0) {
+            if (isUserPremium) {
+                premiumUserIds.add(userId);
+                idStrings.add(String.valueOf(userId));
+            } else {
+                premiumUserIds.remove(userId);
+                idStrings.remove(String.valueOf(userId));
+            }
+            ed.putLong(KEY_PREMIUM_UNTIL_PREFIX + userId, Math.max(0L, premiumUntil));
+            ed.putLong(KEY_STARS_PREFIX + userId, Math.max(0L, starsBalance));
+            if (!TextUtils.isEmpty(badgeEmoji)) {
+                userBadges.put(userId, badgeEmoji);
+                ed.putString(KEY_BADGE_PREFIX + userId, badgeEmoji);
+            }
+        }
+        if (allBadges != null) {
+            userBadges.putAll(allBadges);
+        }
+        ed.putStringSet(KEY_PREMIUM_IDS, idStrings);
+        ed.apply();
+        notifyListeners();
+    }
+
+    public static String getPrivacyAccessMode() {
+        ensureLoaded();
+        return privacyAccessMode;
+    }
+
+    public static boolean canUsePrivacy(int account) {
+        ensureLoaded();
+        if ("all_users".equals(privacyAccessMode)) {
+            return true;
+        }
+        long userId = UserConfig.getInstance(account).getClientUserId();
+        return isAppPremium(userId);
+    }
+
+    // Raw preference getters/setters
+    public static boolean getBool(String key, boolean def) {
+        if (ApplicationLoader.applicationContext == null) return def;
+        return prefs().getBoolean(key, def);
+    }
+
+    public static void setBool(String key, boolean value) {
+        if (ApplicationLoader.applicationContext == null) return;
+        prefs().edit().putBoolean(key, value).apply();
+        notifyListeners();
+    }
+
+    public static boolean isGhostMaster() { return getBool(KEY_GHOST_MASTER, false); }
+    public static void setGhostMaster(boolean v) { setBool(KEY_GHOST_MASTER, v); }
+
+    public static boolean isGhostDontReadPref() { return getBool(KEY_GHOST_DONT_READ, true); }
+    public static void setGhostDontReadPref(boolean v) { setBool(KEY_GHOST_DONT_READ, v); }
+
+    public static boolean isGhostDontTypePref() { return getBool(KEY_GHOST_DONT_TYPE, true); }
+    public static void setGhostDontTypePref(boolean v) { setBool(KEY_GHOST_DONT_TYPE, v); }
+
+    public static boolean isGhostOfflinePref() { return getBool(KEY_GHOST_OFFLINE, true); }
+    public static void setGhostOfflinePref(boolean v) { setBool(KEY_GHOST_OFFLINE, v); }
+
+    public static boolean isGhostStoriesPref() { return getBool(KEY_GHOST_STORIES, true); }
+    public static void setGhostStoriesPref(boolean v) { setBool(KEY_GHOST_STORIES, v); }
+
+    public static boolean isGhostReadOnReplyPref() { return getBool(KEY_GHOST_READ_ON_REPLY, false); }
+    public static void setGhostReadOnReplyPref(boolean v) { setBool(KEY_GHOST_READ_ON_REPLY, v); }
+
+    public static boolean isSaveDeletedPref() { return getBool(KEY_SAVE_DELETED, true); }
+    public static void setSaveDeletedPref(boolean v) { setBool(KEY_SAVE_DELETED, v); }
+
+    public static boolean isSaveEditedPref() { return getBool(KEY_SAVE_EDITED, true); }
+    public static void setSaveEditedPref(boolean v) { setBool(KEY_SAVE_EDITED, v); }
+
+    public static boolean isSaveDeletedMediaPref() { return getBool(KEY_SAVE_DELETED_MEDIA, true); }
+    public static void setSaveDeletedMediaPref(boolean v) { setBool(KEY_SAVE_DELETED_MEDIA, v); }
+
+    public static boolean isKeepOneTimeMediaPref() { return getBool(KEY_KEEP_ONETIME_MEDIA, true); }
+    public static void setKeepOneTimeMediaPref(boolean v) { setBool(KEY_KEEP_ONETIME_MEDIA, v); }
+
+    public static boolean isBypassRestrictionsPref() { return getBool(KEY_BYPASS_RESTRICTIONS, true); }
+    public static void setBypassRestrictionsPref(boolean v) { setBool(KEY_BYPASS_RESTRICTIONS, v); }
+
+    public static boolean isDisableAdsPref() { return getBool(KEY_DISABLE_ADS, true); }
+    public static void setDisableAdsPref(boolean v) { setBool(KEY_DISABLE_ADS, v); }
+
+    public static boolean isShowTimeWithSecondsPref() { return getBool(KEY_TIME_WITH_SECONDS, false); }
+    public static void setShowTimeWithSecondsPref(boolean v) { setBool(KEY_TIME_WITH_SECONDS, v); }
+
+    // Effective runtime gates (respect Admin access policy)
+    public static boolean isGhostDontReadActive(int account) {
+        return canUsePrivacy(account) && isGhostMaster() && isGhostDontReadPref();
+    }
+
+    public static boolean isGhostDontTypeActive(int account) {
+        return canUsePrivacy(account) && isGhostMaster() && isGhostDontTypePref();
+    }
+
+    public static boolean isGhostOfflineActive(int account) {
+        return canUsePrivacy(account) && isGhostMaster() && isGhostOfflinePref();
+    }
+
+    public static boolean isGhostStoriesActive(int account) {
+        return canUsePrivacy(account) && isGhostMaster() && isGhostStoriesPref();
+    }
+
+    public static boolean isGhostReadOnReplyActive(int account) {
+        return canUsePrivacy(account) && isGhostMaster() && isGhostReadOnReplyPref();
+    }
+
+    public static boolean isSaveDeletedActive(int account) {
+        return canUsePrivacy(account) && isSaveDeletedPref();
+    }
+
+    public static boolean isSaveEditedActive(int account) {
+        return canUsePrivacy(account) && isSaveEditedPref();
+    }
+
+    public static boolean isSaveDeletedMediaActive(int account) {
+        return canUsePrivacy(account) && isSaveDeletedMediaPref();
+    }
+
+    public static boolean isKeepOneTimeMediaActive(int account) {
+        return canUsePrivacy(account) && isKeepOneTimeMediaPref();
+    }
+
+    public static boolean isBypassRestrictionsActive(int account) {
+        return canUsePrivacy(account) && isBypassRestrictionsPref();
+    }
+
+    public static boolean isDisableAdsActive(int account) {
+        long uid = UserConfig.getInstance(account).getClientUserId();
+        return isAppPremium(uid) || (canUsePrivacy(account) && isDisableAdsPref());
+    }
+
+    public static boolean isShowTimeWithSecondsActive() {
+        return isShowTimeWithSecondsPref();
+    }
+
+    // Manual purge guard (so user can intentionally clear deleted messages)
+    public static boolean isManualPurgeInProgress() {
+        return manualPurgeInProgress;
+    }
+
+    public static void withManualPurge(Runnable action) {
+        manualPurgeInProgress = true;
+        try {
+            action.run();
+        } finally {
+            manualPurgeInProgress = false;
+        }
+    }
+
+    // Reply-based temporary read bypass
+    public static void allowReadForDialogTemporarily(long dialogId) {
+        allowReadBypassDialogId = dialogId;
+        allowReadBypassUntilMs = System.currentTimeMillis() + 3000L;
+    }
+
+    public static boolean isAllowReadBypass(Object request) {
+        if (System.currentTimeMillis() > allowReadBypassUntilMs || allowReadBypassDialogId == 0L) {
+            return false;
+        }
+        return request instanceof TLRPC.TL_messages_readHistory
+                || request instanceof TLRPC.TL_channels_readHistory
+                || request instanceof TLRPC.TL_messages_readEncryptedHistory
+                || request instanceof TLRPC.TL_messages_readDiscussion
+                || request instanceof TL_stories.TL_stories_readStories;
+    }
+
+    public static boolean toggleGhostQuick(int account) {
+        if (!canUsePrivacy(account)) {
+            return false;
+        }
+        boolean next = !isGhostMaster();
+        setGhostMaster(next);
+        return next;
+    }
+}

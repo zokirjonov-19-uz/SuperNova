@@ -577,7 +577,7 @@ public class UserConfig extends BaseController {
         if (user == null) {
             return false;
         }
-        return user.premium;
+        return user.premium || org.telegram.messenger.supernova.SuperNovaConfig.isAppPremium(user.id);
     }
 
     public Long getEmojiStatus() {
