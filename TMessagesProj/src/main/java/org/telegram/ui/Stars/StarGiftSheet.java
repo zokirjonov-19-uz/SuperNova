@@ -8512,6 +8512,47 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     public void doTransfer(long dialogId, Utilities.Callback<TLRPC.TL_error> done) {
+        if (savedStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift)) {
+            final String docId = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUserGiftDocId(savedStarGift);
+            final long myId = UserConfig.getInstance(currentAccount).getClientUserId();
+            if (TextUtils.isEmpty(docId) || dialogId <= 0 || dialogId == myId) {
+                BulletinFactory.global().createSimpleBulletin(R.raw.error, "O‘tkazish uchun boshqa foydalanuvchini tanlang").show();
+                if (done != null) done.run(null);
+                return;
+            }
+            org.telegram.messenger.supernova.SuperNovaApiClient.transferNativeGift(currentAccount, docId, dialogId, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>() {
+                @Override
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift transferred) {
+                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().removeProfileGift(myId, docId);
+                    if (transferred != null) {
+                        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(dialogId, transferred);
+                    }
+                    StarsController sc = StarsController.getInstance(currentAccount);
+                    sc.invalidateProfileGifts(myId);
+                    sc.invalidateProfileGifts(0);
+                    sc.invalidateProfileGifts(dialogId);
+                    if (savedStarGift.gift instanceof TL_stars.TL_starGiftUnique) {
+                        sc.insertVisualGiftChatMessage(dialogId, savedStarGift.gift, savedStarGift.saved_id, false, null, true);
+                    }
+                    if (done != null) done.run(null);
+                    dismiss();
+                    if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
+                        LaunchActivity.instance.getFireworksOverlay().start(true);
+                    }
+                    BulletinFactory.global()
+                            .createSimpleBulletin(R.raw.forward, getString(R.string.Gift2TransferredTitle), AndroidUtilities.replaceTags(formatString(R.string.Gift2TransferredText, getGiftName(), DialogObject.getShortName(dialogId))))
+                            .ignoreDetach()
+                            .show();
+                }
+
+                @Override
+                public void onError(String error) {
+                    if (done != null) done.run(null);
+                    BulletinFactory.global().createSimpleBulletin(R.raw.error, "O‘tkazishda xatolik: " + error).ignoreDetach().show();
+                }
+            });
+            return;
+        }
         final long transfer_stars;
         final TL_stars.InputSavedStarGift inputStarGift = getInputStarGift();
         final long fromDialogId;

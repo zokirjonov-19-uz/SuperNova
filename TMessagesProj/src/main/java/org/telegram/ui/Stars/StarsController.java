@@ -4303,18 +4303,45 @@ public class StarsController {
                 req.collection_id = collectionId;
                 req.flags |= 8;
                 for (TL_stars.SavedStarGift g : gifts) {
+                    if (org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(g)) continue;
                     req.order.add(getInput(g));
                 }
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, null, ConnectionsManager.RequestFlagInvokeAfter);
+                if (!req.order.isEmpty()) {
+                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, null, ConnectionsManager.RequestFlagInvokeAfter);
+                }
             } else {
+                final java.util.ArrayList<String> snPinnedIds = new java.util.ArrayList<>();
+                final java.util.HashSet<String> snPinnedSet = new java.util.HashSet<>();
                 final TL_stars.toggleStarGiftsPinnedToTop req = new TL_stars.toggleStarGiftsPinnedToTop();
                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
-                for (TL_stars.SavedStarGift pinnedGift : getPinned()) {
-                    req.stargift.add(getInput(pinnedGift));
+                boolean hasAnySuperNova = false;
+                for (TL_stars.SavedStarGift g : gifts) {
+                    if (org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(g)) {
+                        hasAnySuperNova = true;
+                        break;
+                    }
                 }
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
+                for (TL_stars.SavedStarGift pinnedGift : getPinned()) {
+                    if (org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(pinnedGift)) {
+                        String docId = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUserGiftDocId(pinnedGift);
+                        if (!TextUtils.isEmpty(docId)) {
+                            snPinnedIds.add(docId);
+                            snPinnedSet.add(docId);
+                        }
+                    } else {
+                        req.stargift.add(getInput(pinnedGift));
+                    }
+                }
+                if (hasAnySuperNova) {
+                    long ownerUid = dialogId == 0 ? UserConfig.getInstance(currentAccount).getClientUserId() : dialogId;
+                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().updatePinnedProfileGifts(ownerUid, snPinnedSet);
+                    org.telegram.messenger.supernova.SuperNovaApiClient.pinNativeGifts(currentAccount, snPinnedIds, null);
+                }
+                if (!req.stargift.isEmpty()) {
+                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
 
-                }, ConnectionsManager.RequestFlagInvokeAfter);
+                    }, ConnectionsManager.RequestFlagInvokeAfter);
+                }
             }
         }
 
@@ -4325,6 +4352,64 @@ public class StarsController {
                 }
             }
             return false;
+        }
+    }
+
+    public void insertVisualGiftChatMessage(long targetDialogId, TL_stars.StarGift giftObj, long savedId, boolean anonymous, TLRPC.TL_textWithEntities messageText, boolean isTransfer) {
+        if (targetDialogId == 0 || giftObj == null) return;
+        try {
+            long myUid = UserConfig.getInstance(currentAccount).getClientUserId();
+            if (myUid <= 0) return;
+            TLRPC.TL_messageService msg = new TLRPC.TL_messageService();
+            msg.id = UserConfig.getInstance(currentAccount).getNewMessageId();
+            msg.local_id = msg.id;
+            msg.out = true;
+            msg.flags = TLRPC.MESSAGE_FLAG_HAS_FROM_ID;
+            msg.date = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            msg.peer_id = MessagesController.getInstance(currentAccount).getPeer(targetDialogId);
+            msg.from_id = MessagesController.getInstance(currentAccount).getPeer(myUid);
+            msg.dialog_id = targetDialogId;
+
+            if (giftObj instanceof TL_stars.TL_starGiftUnique) {
+                TLRPC.TL_messageActionStarGiftUnique act = new TLRPC.TL_messageActionStarGiftUnique();
+                act.gift = giftObj;
+                act.transferred = isTransfer;
+                act.saved_id = savedId;
+                act.flags |= 8; // saved_id
+                if (isTransfer) act.flags |= 2;
+                msg.action = act;
+            } else {
+                TLRPC.TL_messageActionStarGift act = new TLRPC.TL_messageActionStarGift();
+                act.gift = giftObj;
+                act.name_hidden = anonymous;
+                act.saved_id = savedId;
+                act.flags |= 2048; // saved_id
+                if (anonymous) act.flags |= 1;
+                if (messageText != null && !TextUtils.isEmpty(messageText.text)) {
+                    act.message = messageText;
+                    act.flags |= 4;
+                }
+                msg.action = act;
+            }
+
+            ArrayList<TLRPC.Message> rawList = new ArrayList<>();
+            rawList.add(msg);
+            MessagesStorage.getInstance(currentAccount).putMessages(rawList, true, true, false, 0, 0, 0L);
+
+            MessageObject mo = new MessageObject(currentAccount, msg, true, true);
+            ArrayList<MessageObject> moList = new ArrayList<>();
+            moList.add(mo);
+            AndroidUtilities.runOnUIThread(() -> {
+                NotificationCenter.getInstance(currentAccount).postNotificationName(
+                        NotificationCenter.didReceiveNewMessages,
+                        targetDialogId,
+                        moList,
+                        false,
+                        0
+                );
+            });
+        } catch (Exception e) {
+            FileLog.e("SuperNova insertVisualGiftChatMessage failed", e);
         }
     }
 

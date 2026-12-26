@@ -75,6 +75,7 @@ public class SuperNovaApiClient {
         public int backdropIndex;
         public String modelName;
         public boolean unsaved;
+        public boolean pinnedToTop;
         public String message;
         public boolean isAnonymous;
         public long createdAt;
@@ -269,6 +270,7 @@ public class SuperNovaApiClient {
         rg.backdropIndex = (int) optLong(g, "backdropIndex");
         rg.modelName = optStr(g, "modelName");
         rg.unsaved = g.has("unsaved") && !g.get("unsaved").isJsonNull() && g.get("unsaved").getAsBoolean();
+        rg.pinnedToTop = g.has("pinnedToTop") && !g.get("pinnedToTop").isJsonNull() && g.get("pinnedToTop").getAsBoolean();
         rg.message = optStr(g, "message");
         rg.isAnonymous = g.has("isAnonymous") && !g.get("isAnonymous").isJsonNull() && g.get("isAnonymous").getAsBoolean();
         rg.createdAt = optLong(g, "createdAt");
@@ -357,6 +359,14 @@ public class SuperNovaApiClient {
                             if (!TextUtils.isEmpty(docStr)) {
                                 d.documentId = Long.parseLong(docStr);
                             }
+                            String colStr = optStr(eo, "collectibleId");
+                            if (!TextUtils.isEmpty(colStr)) {
+                                d.collectibleId = Long.parseLong(colStr);
+                            }
+                            String patStr = optStr(eo, "patternDocumentId");
+                            if (!TextUtils.isEmpty(patStr)) {
+                                d.patternDocumentId = Long.parseLong(patStr);
+                            }
                             d.collectibleSlug = optStr(eo, "collectibleSlug");
                             d.collectibleTitle = optStr(eo, "collectibleTitle");
                             d.centerColor = (int) optLong(eo, "centerColor");
@@ -432,10 +442,11 @@ public class SuperNovaApiClient {
                 long myId = UserConfig.getInstance(account).getClientUserId();
                 if (myId <= 0) return;
                 String token = SuperNovaConfig.getDeviceToken(myId);
-                if (TextUtils.isEmpty(token)) return;
                 JsonObject req = new JsonObject();
                 req.addProperty("telegramId", String.valueOf(myId));
                 req.addProperty("documentId", data != null ? String.valueOf(data.documentId) : "0");
+                req.addProperty("collectibleId", data != null ? String.valueOf(data.collectibleId != 0 ? data.collectibleId : data.documentId) : "0");
+                req.addProperty("patternDocumentId", data != null ? String.valueOf(data.patternDocumentId) : "0");
                 req.addProperty("collectibleSlug", data != null && data.collectibleSlug != null ? data.collectibleSlug : "");
                 req.addProperty("collectibleTitle", data != null && data.collectibleTitle != null ? data.collectibleTitle : "");
                 req.addProperty("centerColor", data != null ? data.centerColor : 0);
@@ -445,6 +456,65 @@ public class SuperNovaApiClient {
                 httpRequest("POST", "/api/v1/user/emoji-status", req.toString(), token);
             } catch (Exception e) {
                 FileLog.e("SuperNova updateEmojiStatus failed", e);
+            }
+        });
+    }
+
+    public static void pinNativeGifts(int account, List<String> pinnedUserGiftIds, Callback<Boolean> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                if (myId <= 0) return;
+                JsonObject req = new JsonObject();
+                req.addProperty("ownerId", String.valueOf(myId));
+                com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+                if (pinnedUserGiftIds != null) {
+                    for (int i = 0; i < pinnedUserGiftIds.size(); i++) {
+                        String id = pinnedUserGiftIds.get(i);
+                        if (!TextUtils.isEmpty(id)) arr.add(id);
+                    }
+                }
+                req.add("pinnedUserGiftIds", arr);
+                httpRequest("POST", "/api/v1/native-gifts/pin", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                if (cb != null) {
+                    AndroidUtilities.runOnUIThread(() -> cb.onSuccess(true));
+                }
+            } catch (Exception e) {
+                FileLog.e("SuperNova pinNativeGifts failed", e);
+                if (cb != null) {
+                    AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+                }
+            }
+        });
+    }
+
+    public static void transferNativeGift(int account, String userGiftId, long toDialogId, Callback<ReceivedGift> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                if (myId <= 0 || toDialogId <= 0 || TextUtils.isEmpty(userGiftId)) {
+                    if (cb != null) AndroidUtilities.runOnUIThread(() -> cb.onError("invalid_params"));
+                    return;
+                }
+                JsonObject req = new JsonObject();
+                req.addProperty("fromId", String.valueOf(myId));
+                req.addProperty("toId", String.valueOf(toDialogId));
+                req.addProperty("userGiftId", userGiftId);
+                String resp = httpRequest("POST", "/api/v1/native-gifts/transfer", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                ReceivedGift transferred = null;
+                if (json != null && json.has("userGift") && json.get("userGift").isJsonObject()) {
+                    transferred = parseReceivedGift(json.getAsJsonObject("userGift"));
+                }
+                final ReceivedGift out = transferred;
+                if (cb != null) {
+                    AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));
+                }
+            } catch (Exception e) {
+                FileLog.e("SuperNova transferNativeGift failed", e);
+                if (cb != null) {
+                    AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+                }
             }
         });
     }

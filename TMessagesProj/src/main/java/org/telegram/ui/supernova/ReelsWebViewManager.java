@@ -348,24 +348,30 @@ public class ReelsWebViewManager {
                 "      else { el.style.setProperty('display','none','important'); }" +
                 "    }" +
                 "  });" +
-                // 2) Hide Instagram mobile web bottom navigation bar (whether fixed, sticky, or flex-bottom)
-                "  var candidates=document.querySelectorAll('nav,footer,div[role=\"tablist\"],div');" +
-                "  for(var i=0;i<candidates.length;i++){" +
-                "    var el=candidates[i];" +
-                "    if(el.dataset.snHid || el===wrap || wrap.contains(el)) continue;" +
-                "    var r=el.getBoundingClientRect();" +
-                "    if(r.height>=38 && r.height<=84 && r.width>=vw*0.85 && r.bottom>=vh-16 && r.top>=vh-96){" +
-                "      var links=el.querySelectorAll('a[href], [role=\"link\"], svg');" +
-                "      var hasHome=!!(el.querySelector('a[href=\"/\"]') || el.querySelector('svg[aria-label=\"Home\"]') || el.querySelector('svg[aria-label=\"Главная\"]'));" +
-                "      var hasNav=!!(el.querySelector('a[href*=\"/explore\"]') || el.querySelector('a[href*=\"/reels\"]') || el.querySelector('svg[aria-label=\"Reels\"]') || el.querySelector('svg[aria-label=\"Search\"]'));" +
-                "      if((hasHome && hasNav) || (links.length>=4 && el.querySelectorAll('a[href]').length>=3 && !el.querySelector('video'))){" +
-                "        el.dataset.snHid='1';" +
-                "        el.style.setProperty('display','none','important');" +
-                "        el.style.setProperty('height','0px','important');" +
-                "        el.style.setProperty('max-height','0px','important');" +
-                "        el.style.setProperty('overflow','hidden','important');" +
-                "        el.style.setProperty('pointer-events','none','important');" +
+                // 2) Hide Instagram mobile web bottom navigation bar (any height up to 180px, fixed/sticky/flex)
+                "  var navAnchors=document.querySelectorAll('a[href=\"/\"], a[href=\"/explore/\"], a[href=\"/reels/\"], a[href*=\"/direct/\"], svg[aria-label=\"Home\"], svg[aria-label=\"Reels\"], svg[aria-label=\"Direct\"], svg[aria-label=\"Search\"]');" +
+                "  for(var i=0;i<navAnchors.length;i++){" +
+                "    var a=navAnchors[i];" +
+                "    var ar=a.getBoundingClientRect();" +
+                "    if(ar.height<=0 || ar.top < vh*0.72) continue;" +
+                "    var cur=a.parentElement, bar=null;" +
+                "    for(var depth=0; depth<8 && cur && cur!==document.body; depth++){" +
+                "      var cr=cur.getBoundingClientRect();" +
+                "      if(cr.width>=vw*0.85 && cr.height>=36 && cr.height<=185 && cr.bottom>=vh-40 && !cur.querySelector('video')){" +
+                "        bar=cur;" +
                 "      }" +
+                "      cur=cur.parentElement;" +
+                "    }" +
+                "    if(bar && !bar.dataset.snHid){" +
+                "      bar.dataset.snHid='1';" +
+                "      bar.style.setProperty('display','none','important');" +
+                "      bar.style.setProperty('height','0px','important');" +
+                "      bar.style.setProperty('min-height','0px','important');" +
+                "      bar.style.setProperty('max-height','0px','important');" +
+                "      bar.style.setProperty('padding','0px','important');" +
+                "      bar.style.setProperty('margin','0px','important');" +
+                "      bar.style.setProperty('overflow','hidden','important');" +
+                "      bar.style.setProperty('pointer-events','none','important');" +
                 "    }" +
                 "  }" +
                 // 3) Hide Instagram's native center speaker/mute toast & giant play overlay inside reels

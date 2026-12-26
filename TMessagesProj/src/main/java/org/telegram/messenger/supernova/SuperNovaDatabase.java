@@ -257,6 +257,25 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
         saveProfileGifts(ownerId, cur);
     }
 
+    public void removeProfileGift(long ownerId, String giftDocId) {
+        if (ownerId <= 0 || TextUtils.isEmpty(giftDocId)) return;
+        List<SuperNovaApiClient.ReceivedGift> cur = getCachedProfileGifts(ownerId);
+        cur.removeIf(g -> g != null && giftDocId.equals(g.id));
+        saveProfileGifts(ownerId, cur);
+    }
+
+    public void updatePinnedProfileGifts(long ownerId, Set<String> pinnedIds) {
+        if (ownerId <= 0) return;
+        List<SuperNovaApiClient.ReceivedGift> cur = getCachedProfileGifts(ownerId);
+        for (int i = 0; i < cur.size(); i++) {
+            SuperNovaApiClient.ReceivedGift g = cur.get(i);
+            if (g != null) {
+                g.pinnedToTop = pinnedIds != null && pinnedIds.contains(g.id);
+            }
+        }
+        saveProfileGifts(ownerId, cur);
+    }
+
     private static List<CustomEmojiItem> parseItemsJson(String json) {
         List<CustomEmojiItem> out = new ArrayList<>();
         if (TextUtils.isEmpty(json)) return out;

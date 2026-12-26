@@ -44,6 +44,8 @@ public class SuperNovaConfig {
 
     public static class EmojiStatusData {
         public long documentId;
+        public long collectibleId;
+        public long patternDocumentId;
         public String collectibleSlug = "";
         public String collectibleTitle = "";
         public int centerColor;
@@ -434,19 +436,23 @@ public class SuperNovaConfig {
         if (isAppPremium(user.id)) {
             user.premium = true;
         }
-        if (user.emoji_status == null || user.emoji_status instanceof TLRPC.TL_emojiStatusEmpty) {
-            EmojiStatusData d = userEmojiStatuses.get(user.id);
-            if (d != null && d.documentId != 0) {
-                if (!TextUtils.isEmpty(d.collectibleSlug)) {
+        EmojiStatusData d = userEmojiStatuses.get(user.id);
+        if (d != null && d.documentId != 0) {
+            boolean hasCollectible = !TextUtils.isEmpty(d.collectibleSlug);
+            boolean emptyOrPlain = user.emoji_status == null || user.emoji_status instanceof TLRPC.TL_emojiStatusEmpty;
+            // Always apply collectible gift status (so profile backdrop & floating symbol pattern persist and never turn into plain emoji)
+            if (hasCollectible || emptyOrPlain) {
+                if (hasCollectible) {
                     TLRPC.TL_emojiStatusCollectible c = new TLRPC.TL_emojiStatusCollectible();
-                    c.collectible_id = d.documentId;
+                    c.collectible_id = d.collectibleId != 0 ? d.collectibleId : d.documentId;
                     c.document_id = d.documentId;
+                    c.pattern_document_id = d.patternDocumentId;
                     c.slug = d.collectibleSlug;
                     c.title = TextUtils.isEmpty(d.collectibleTitle) ? "SuperNova" : d.collectibleTitle;
-                    c.center_color = d.centerColor;
-                    c.edge_color = d.edgeColor;
-                    c.pattern_color = d.patternColor;
-                    c.text_color = d.textColor;
+                    c.center_color = d.centerColor != 0 ? d.centerColor : 0x7C3AED;
+                    c.edge_color = d.edgeColor != 0 ? d.edgeColor : 0x312E81;
+                    c.pattern_color = d.patternColor != 0 ? d.patternColor : 0xC4B5FD;
+                    c.text_color = d.textColor != 0 ? d.textColor : 0xEDE9FE;
                     user.emoji_status = c;
                 } else {
                     TLRPC.TL_emojiStatus st = new TLRPC.TL_emojiStatus();

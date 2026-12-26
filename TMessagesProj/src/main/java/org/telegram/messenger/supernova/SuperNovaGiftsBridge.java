@@ -209,6 +209,24 @@ public class SuperNovaGiftsBridge {
         return b;
     }
 
+    private static final Map<Long, TL_stars.starGiftUpgradePreview> previewCache = new ConcurrentHashMap<>();
+    private static final java.util.Set<Long> previewRequested = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    public static void prefetchUpgradePreview(int account, long tgGiftId, long ownerUidToRefresh) {
+        if (tgGiftId == 0L || previewCache.containsKey(tgGiftId)) return;
+        if (!previewRequested.add(tgGiftId)) return;
+        StarsController.getInstance(account).getStarGiftPreview(tgGiftId, preview -> {
+            if (preview != null && preview.sample_attributes != null && !preview.sample_attributes.isEmpty()) {
+                previewCache.put(tgGiftId, preview);
+                if (ownerUidToRefresh > 0) {
+                    StarsController.getInstance(account).invalidateProfileGifts(ownerUidToRefresh);
+                }
+            } else {
+                previewRequested.remove(tgGiftId);
+            }
+        });
+    }
+
     public static TL_stars.SavedStarGift buildSavedStarGift(int account, SuperNovaApiClient.ReceivedGift rg, long profileOwnerId) {
         if (rg == null || TextUtils.isEmpty(rg.id) || TextUtils.isEmpty(rg.tgGiftId)) return null;
         TL_stars.StarGift catalogGift = resolveCatalogGift(account, rg.tgGiftId);
@@ -227,6 +245,7 @@ public class SuperNovaGiftsBridge {
         saved.date = rg.createdAt > 0 ? (int) (rg.createdAt / 1000L) : (int) (System.currentTimeMillis() / 1000L);
         saved.name_hidden = rg.isAnonymous;
         saved.unsaved = rg.unsaved;
+        saved.pinned_to_top = rg.pinnedToTop;
         long exactStars = rg.pricePaid > 0 ? rg.pricePaid : Math.max(15L, catalogGift.stars);
         saved.convert_stars = Math.max(1L, (exactStars * 85L) / 100L);
         saved.prepaid_upgrade_hash = null;
@@ -266,7 +285,7 @@ public class SuperNovaGiftsBridge {
             unique.gift_id = catalogGift.id;
             unique.title = title;
             unique.num = Math.max(1, rg.upgradeNum);
-            unique.slug = "SuperNova-" + unique.num;
+            unique.slug = "SuperNova-" + catalogGift.id + "-" + unique.num;
             unique.availability_issued = Math.max(unique.num, 1);
             unique.availability_total = Math.max(unique.num, rg.totalSupply > 0 ? rg.totalSupply : (liveLim != null ? liveLim.totalSupply : 100));
             unique.flags |= 1; // has owner_id
@@ -284,16 +303,58 @@ public class SuperNovaGiftsBridge {
                 unique.owner_id = ownerPeer;
             }
 
-            TL_stars.starGiftAttributeModel model = new TL_stars.starGiftAttributeModel();
-            model.name = !TextUtils.isEmpty(rg.modelName) ? rg.modelName : "SuperNova Edition";
-            model.document = catalogGift.sticker;
-            model.rarity = makeRarity(15);
+            // Load REAL Telegram models, backdrops, and symbol patterns from getStarGiftUpgradePreview!
+            TL_stars.starGiftUpgradePreview preview = previewCache.get(catalogGift.id);
+            if (preview == null) {
+                prefetchUpgradePreview(account, catalogGift.id, ownerUid);
+            }
 
-            TL_stars.starGiftAttributeBackdrop backdrop = makeBackdrop(rg.backdropIndex);
+            TL_stars.starGiftAttributeModel chosenModel = null;
+            TL_stars.starGiftAttributeBackdrop chosenBackdrop = null;
+            TL_stars.starGiftAttributePattern chosenPattern = null;
+
+            if (preview != null && preview.sample_attributes != null) {
+                ArrayList<TL_stars.starGiftAttributeModel> models = new ArrayList<>();
+                ArrayList<TL_stars.starGiftAttributeBackdrop> backdrops = new ArrayList<>();
+                ArrayList<TL_stars.starGiftAttributePattern> patterns = new ArrayList<>();
+                for (int i = 0; i < preview.sample_attributes.size(); i++) {
+                    TL_stars.StarGiftAttribute attr = preview.sample_attributes.get(i);
+                    if (attr instanceof TL_stars.starGiftAttributeModel) {
+                        models.add((TL_stars.starGiftAttributeModel) attr);
+                    } else if (attr instanceof TL_stars.starGiftAttributeBackdrop) {
+                        backdrops.add((TL_stars.starGiftAttributeBackdrop) attr);
+                    } else if (attr instanceof TL_stars.starGiftAttributePattern) {
+                        patterns.add((TL_stars.starGiftAttributePattern) attr);
+                    }
+                }
+                int seed = Math.abs((int) (rawNum ^ (rg.upgradeNum * 2654435761L)));
+                if (!models.isEmpty()) {
+                    chosenModel = models.get(seed % models.size());
+                }
+                if (!backdrops.isEmpty()) {
+                    chosenBackdrop = backdrops.get(Math.abs(rg.backdropIndex + seed / 7) % backdrops.size());
+                }
+                if (!patterns.isEmpty()) {
+                    chosenPattern = patterns.get(Math.abs(seed / 13 + rg.upgradeNum * 3) % patterns.size());
+                }
+            }
+
+            if (chosenModel == null) {
+                chosenModel = new TL_stars.starGiftAttributeModel();
+                chosenModel.name = !TextUtils.isEmpty(rg.modelName) ? rg.modelName : "SuperNova Edition";
+                chosenModel.document = catalogGift.sticker;
+                chosenModel.rarity = makeRarity(15);
+            }
+            if (chosenBackdrop == null) {
+                chosenBackdrop = makeBackdrop(rg.backdropIndex);
+            }
 
             unique.attributes = new ArrayList<>();
-            unique.attributes.add(model);
-            unique.attributes.add(backdrop);
+            unique.attributes.add(chosenModel);
+            unique.attributes.add(chosenBackdrop);
+            if (chosenPattern != null) {
+                unique.attributes.add(chosenPattern);
+            }
             saved.gift = unique;
         } else {
             saved.can_upgrade = allowUpgrade;
@@ -326,6 +387,13 @@ public class SuperNovaGiftsBridge {
     }
 
     public static ArrayList<TL_stars.StarGiftAttribute> buildSampleUpgradeAttributes(int account, TL_stars.StarGift baseGift) {
+        if (baseGift != null) {
+            TL_stars.starGiftUpgradePreview cached = previewCache.get(baseGift.id);
+            if (cached != null && cached.sample_attributes != null && !cached.sample_attributes.isEmpty()) {
+                return new ArrayList<>(cached.sample_attributes);
+            }
+            prefetchUpgradePreview(account, baseGift.id, 0);
+        }
         ArrayList<TL_stars.StarGiftAttribute> list = new ArrayList<>();
         TLRPC.Document doc = baseGift != null ? baseGift.getDocument() : null;
         if (doc == null) {
