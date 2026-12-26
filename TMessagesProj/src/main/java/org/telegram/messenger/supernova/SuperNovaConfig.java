@@ -89,34 +89,43 @@ public class SuperNovaConfig {
     private static final String KEY_DISABLE_ADS = "disable_sponsored_ads";
     private static final String KEY_TIME_WITH_SECONDS = "time_with_seconds";
 
-    private static final long[] LEVEL_THRESHOLDS = {
-            0L,       // Level 1 (0 - 4,999 -> Level 2 at 5,000)
-            5000L,    // Level 2
-            12000L,   // Level 3
-            19000L,   // Level 4
-            27000L,   // Level 5
-            36000L,   // Level 6
-            46000L,   // Level 7
-            57000L,   // Level 8
-            68000L,   // Level 9
-            81000L,   // Level 10
-            94000L,   // Level 11
-            107000L,  // Level 12
-            120000L,  // Level 13
-            133000L,  // Level 14
-            146000L,  // Level 15
-            160000L,  // Level 16
-            175000L,  // Level 17
-            190000L,  // Level 18
-            210000L,  // Level 19
-            230000L,  // Level 20
-            250000L,  // Level 21
-            300000L,  // Level 22
-            400000L,  // Level 23
-            500000L,  // Level 24
-            750000L,  // Level 25
-            1000000L  // Level 26
-    };
+    private static final long[] LEVEL_THRESHOLDS = buildOfficialLevelThresholds();
+
+    private static long[] buildOfficialLevelThresholds() {
+        long[] t = new long[100];
+        // Official Telegram Stars Rating thresholds (Levels 1..16)
+        long[] base = {
+                0L,       // Level 1  (0 - 4,999 -> Level 2 at 5,000)
+                5000L,    // Level 2
+                12000L,   // Level 3
+                19000L,   // Level 4
+                27000L,   // Level 5
+                36000L,   // Level 6
+                46000L,   // Level 7
+                57000L,   // Level 8
+                68000L,   // Level 9
+                81000L,   // Level 10
+                94000L,   // Level 11
+                107000L,  // Level 12
+                120000L,  // Level 13
+                133000L,  // Level 14
+                146000L,  // Level 15
+                160000L   // Level 16
+        };
+        System.arraycopy(base, 0, t, 0, base.length);
+        // Levels 17..80: linear progression (+13,125/level -> L20=212.5k, L50=606.25k, L80=1,000,000)
+        for (int i = 16; i < 80; i++) {
+            t[i] = 160000L + (long) (i - 15) * 13125L;
+        }
+        t[79] = 1000000L; // Level 80 = exactly 1,000,000
+        // Levels 81..100: exponential x1.4 per level -> L92=~56.7M, L100=~836.68M
+        double v = 1000000.0;
+        for (int i = 80; i < 100; i++) {
+            v *= 1.4;
+            t[i] = Math.round(v / 1000.0) * 1000L;
+        }
+        return t;
+    }
 
     private static final Set<Long> premiumUserIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Map<Long, String> userBadges = new ConcurrentHashMap<>();
@@ -330,21 +339,29 @@ public class SuperNovaConfig {
     }
 
     public static TL_stars.Tl_starsRating buildSuperNovaRating(long spentStars) {
-        int lvl = 0;
-        long curFloor = 0L;
+        long clamped = Math.max(0L, spentStars);
+        int lvl = 1;
+        long curFloor = LEVEL_THRESHOLDS[0];
         long nextCeil = LEVEL_THRESHOLDS[1];
+        boolean hasNext = true;
         for (int i = LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
-            if (spentStars >= LEVEL_THRESHOLDS[i]) {
-                lvl = i;
+            if (clamped >= LEVEL_THRESHOLDS[i]) {
+                lvl = i + 1; // 1-based: 1..100
                 curFloor = LEVEL_THRESHOLDS[i];
-                nextCeil = (i + 1 < LEVEL_THRESHOLDS.length) ? LEVEL_THRESHOLDS[i + 1] : (LEVEL_THRESHOLDS[i] + 500000L);
+                if (i + 1 < LEVEL_THRESHOLDS.length) {
+                    nextCeil = LEVEL_THRESHOLDS[i + 1];
+                    hasNext = true;
+                } else {
+                    nextCeil = 0L;
+                    hasNext = false;
+                }
                 break;
             }
         }
         TL_stars.Tl_starsRating rating = new TL_stars.Tl_starsRating();
-        rating.flags = 1; // has next_level_stars
+        rating.flags = hasNext ? 1 : 0; // bit 0 = has next_level_stars
         rating.level = lvl;
-        rating.stars = spentStars;
+        rating.stars = clamped;
         rating.current_level_stars = curFloor;
         rating.next_level_stars = nextCeil;
         return rating;

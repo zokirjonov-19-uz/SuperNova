@@ -3,21 +3,32 @@ package org.telegram.ui.supernova;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.MutableContextWrapper;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class ReelsWebViewManager {
 
@@ -26,14 +37,27 @@ public class ReelsWebViewManager {
     private static final String EXPLORE_URL = "https://www.instagram.com/explore/";
     private static final String DIRECT_URL = "https://www.instagram.com/direct/inbox/";
     private static final String LOGIN_URL = "https://www.instagram.com/accounts/login/?next=%2Freels%2F";
-    private static final String MOBILE_CHROME_UA =
+    public static final String MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+    public interface ReelsFeedListener {
+        void onReelsUpdated(List<ReelItem> allReels, int addedCount);
+        void onRequestWebViewMode(boolean showBackToReelsPill);
+        void onRequestNativeMode();
+        void onAudioControlChanged(boolean paused);
+    }
 
     private static volatile ReelsWebViewManager instance;
     private MutableContextWrapper contextWrapper;
     private WebView webView;
+    private Bitmap blackPosterBitmap;
     private boolean loadedOnce = false;
     private boolean muted = false;
+    private volatile boolean nativeModeActive = false;
+
+    private final List<ReelItem> capturedReels = new ArrayList<>();
+    private final Set<String> seenKeys = new HashSet<>();
+    private final CopyOnWriteArrayList<ReelsFeedListener> listeners = new CopyOnWriteArrayList<>();
 
     public static ReelsWebViewManager getInstance() {
         if (instance == null) {
@@ -48,7 +72,59 @@ public class ReelsWebViewManager {
 
     private ReelsWebViewManager() {}
 
-    @SuppressLint("SetJavaScriptEnabled")
+    public void addListener(ReelsFeedListener listener) {
+        if (listener != null) {
+            listeners.addIfAbsent(listener);
+        }
+    }
+
+    public void removeListener(ReelsFeedListener listener) {
+        if (listener != null) {
+            listeners.remove(listener);
+        }
+    }
+
+    public synchronized List<ReelItem> getCapturedReelsSnapshot() {
+        return new ArrayList<>(capturedReels);
+    }
+
+    public synchronized int getCapturedReelsCount() {
+        return capturedReels.size();
+    }
+
+    public void setNativeModeActive(boolean active) {
+        nativeModeActive = active;
+        if (webView != null) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (webView == null) return;
+                try {
+                    if (active) {
+                        webView.evaluateJavascript(
+                                "(function(){window.__snNativeMode=true;document.querySelectorAll('video,audio').forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});})();",
+                                null
+                        );
+                    } else {
+                        webView.evaluateJavascript("(function(){window.__snNativeMode=false;})();", null);
+                    }
+                } catch (Exception ignore) {
+                }
+            });
+        }
+    }
+
+    public boolean isNativeModeActive() {
+        return nativeModeActive;
+    }
+
+    private Bitmap getBlackPosterBitmap() {
+        if (blackPosterBitmap == null || blackPosterBitmap.isRecycled()) {
+            blackPosterBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            blackPosterBitmap.eraseColor(Color.BLACK);
+        }
+        return blackPosterBitmap;
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public synchronized WebView getOrCreateWebView(Context activityContext) {
         if (contextWrapper == null) {
             Context base = activityContext != null ? activityContext : ApplicationLoader.applicationContext;
@@ -60,7 +136,9 @@ public class ReelsWebViewManager {
         if (webView == null) {
             webView = new WebView(contextWrapper);
             webView.setBackgroundColor(Color.BLACK);
-            webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            // CRITICAL: LAYER_TYPE_NONE lets Chromium composite video directly onto the hardware-accelerated window
+            // without allocating an extra full-screen FBO texture copy every frame!
+            webView.setLayerType(View.LAYER_TYPE_NONE, null);
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
             webView.setVerticalScrollBarEnabled(false);
             webView.setHorizontalScrollBarEnabled(false);
@@ -76,12 +154,6 @@ public class ReelsWebViewManager {
             s.setJavaScriptCanOpenWindowsAutomatically(false);
             s.setCacheMode(WebSettings.LOAD_DEFAULT);
             s.setUserAgentString(MOBILE_CHROME_UA);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                s.setOffscreenPreRaster(true);
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                s.setAlgorithmicDarkeningAllowed(true);
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
             }
@@ -92,7 +164,16 @@ public class ReelsWebViewManager {
                 cm.setAcceptThirdPartyCookies(webView, true);
             }
 
-            webView.setWebChromeClient(new WebChromeClient());
+            webView.addJavascriptInterface(new ReelsJsBridge(), "SuperNovaReels");
+
+            // Override getDefaultVideoPoster() so Android WebView NEVER flashes the giant grey play icon!
+            webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public Bitmap getDefaultVideoPoster() {
+                    return getBlackPosterBitmap();
+                }
+            });
+
             webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -115,12 +196,19 @@ public class ReelsWebViewManager {
                 }
 
                 @Override
+                public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                    super.onPageStarted(view, url, favicon);
+                    injectReelsNetworkHook(view);
+                }
+
+                @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
                     try {
                         CookieManager.getInstance().flush();
                     } catch (Exception ignore) {
                     }
+                    injectReelsNetworkHook(view);
                     injectSuperNovaReelsEnhancements(view);
                 }
             });
@@ -132,6 +220,62 @@ public class ReelsWebViewManager {
         }
 
         return webView;
+    }
+
+    private class ReelsJsBridge {
+        @JavascriptInterface
+        public void onReelsJson(String jsonArrayStr) {
+            if (TextUtils.isEmpty(jsonArrayStr)) return;
+            try {
+                JSONArray arr = new JSONArray(jsonArrayStr);
+                if (arr.length() == 0) return;
+                int added = 0;
+                synchronized (ReelsWebViewManager.this) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String videoUrl = o.optString("videoUrl", "");
+                        if (TextUtils.isEmpty(videoUrl) || !videoUrl.startsWith("http")) continue;
+                        String id = o.optString("id", "");
+                        String code = o.optString("code", "");
+                        String key = !TextUtils.isEmpty(id) ? id : (!TextUtils.isEmpty(code) ? code : videoUrl);
+                        if (seenKeys.contains(key)) continue;
+                        seenKeys.add(key);
+
+                        ReelItem item = new ReelItem();
+                        item.id = id;
+                        item.code = code;
+                        item.videoUrl = videoUrl;
+                        item.coverUrl = o.optString("coverUrl", "");
+                        item.username = o.optString("username", "");
+                        item.userPicUrl = o.optString("userPicUrl", "");
+                        item.verified = o.optBoolean("verified", false);
+                        item.caption = o.optString("caption", "");
+                        item.likeCount = o.optLong("likeCount", 0L);
+                        item.commentCount = o.optLong("commentCount", 0L);
+                        item.liked = o.optBoolean("liked", false);
+                        item.width = o.optInt("width", 720);
+                        item.height = o.optInt("height", 1280);
+                        capturedReels.add(item);
+                        added++;
+                    }
+                }
+                if (added > 0) {
+                    final List<ReelItem> snapshot = getCapturedReelsSnapshot();
+                    final int addedFinal = added;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        for (ReelsFeedListener l : listeners) {
+                            try {
+                                l.onReelsUpdated(snapshot, addedFinal);
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                FileLog.e("SuperNova Reels JSON parse error", e);
+            }
+        }
     }
 
     public void preload() {
@@ -153,6 +297,12 @@ public class ReelsWebViewManager {
     }
 
     public void pauseAudio() {
+        for (ReelsFeedListener l : listeners) {
+            try {
+                l.onAudioControlChanged(true);
+            } catch (Exception ignore) {
+            }
+        }
         if (webView == null) return;
         try {
             webView.evaluateJavascript(
@@ -165,11 +315,25 @@ public class ReelsWebViewManager {
     }
 
     public void resumeAudio() {
+        for (ReelsFeedListener l : listeners) {
+            try {
+                l.onAudioControlChanged(false);
+            } catch (Exception ignore) {
+            }
+        }
         if (webView == null) return;
         try {
             webView.onResume();
-            String js = "(function(){document.querySelectorAll('video').forEach(function(v){v.muted=" + muted + ";if(v.dataset.snWasPlaying==='true'){v.play().catch(function(){});}});})();";
-            webView.evaluateJavascript(js, null);
+            if (nativeModeActive) {
+                // Keep hidden WebView videos paused & muted so native ExoPlayer owns MediaCodec exclusively!
+                webView.evaluateJavascript(
+                        "(function(){window.__snNativeMode=true;document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;v.pause();});})();",
+                        null
+                );
+            } else {
+                String js = "(function(){document.querySelectorAll('video').forEach(function(v){v.muted=" + muted + ";if(v.dataset.snWasPlaying==='true'){v.play().catch(function(){});}});})();";
+                webView.evaluateJavascript(js, null);
+            }
         } catch (Exception ignore) {
         }
     }
@@ -178,47 +342,138 @@ public class ReelsWebViewManager {
         return muted;
     }
 
-    public boolean toggleMute() {
-        muted = !muted;
-        if (webView != null) {
+    public void setMuted(boolean m) {
+        muted = m;
+        if (webView != null && !nativeModeActive) {
             webView.evaluateJavascript(
                     "(function(){document.querySelectorAll('video,audio').forEach(function(v){v.muted=" + muted + ";});})();",
                     null
             );
         }
+    }
+
+    public boolean toggleMute() {
+        setMuted(!muted);
         return muted;
     }
 
+    public void requestMoreReels() {
+        if (webView == null) return;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (webView == null) return;
+            try {
+                // Trigger Instagram's own infinite scroll in background WebView while keeping its <video> paused & silent
+                String js = "(function(){" +
+                        "window.__snNativeMode=true;" +
+                        "document.querySelectorAll('video').forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});" +
+                        "var scrollers=document.querySelectorAll('main, section, div');" +
+                        "var best=null;" +
+                        "for(var i=0;i<scrollers.length;i++){" +
+                        "  var el=scrollers[i];" +
+                        "  if(el.scrollHeight > el.clientHeight + 200 && el.clientHeight > 300){ best=el; break; }" +
+                        "}" +
+                        "if(best){ best.scrollTop += Math.max(best.clientHeight, 700); }" +
+                        "else { window.scrollBy(0, 900); }" +
+                        "try{" +
+                        "  var m=document.cookie.match(/csrftoken=([^;]+)/);" +
+                        "  if(m && m[1] && !window.__snFetchingClips){" +
+                        "    window.__snFetchingClips=true;" +
+                        "    var body='page_size=12';" +
+                        "    if(window.__snMaxId) body+='&max_id='+encodeURIComponent(window.__snMaxId);" +
+                        "    fetch('/api/v1/clips/home/',{method:'POST',credentials:'include',headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':m[1],'X-IG-App-ID':'936619743392459','X-Requested-With':'XMLHttpRequest'},body:body})" +
+                        "      .then(function(r){return r.text();})" +
+                        "      .then(function(t){window.__snFetchingClips=false; if(window.__snParsePayload) window.__snParsePayload(t);})" +
+                        "      .catch(function(){window.__snFetchingClips=false;});" +
+                        "  }" +
+                        "}catch(e){window.__snFetchingClips=false;}" +
+                        "})();";
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignore) {
+            }
+        });
+    }
+
+    public void toggleLikeRemote(String mediaId, boolean like) {
+        if (webView == null || TextUtils.isEmpty(mediaId)) return;
+        final String safeId = mediaId.replaceAll("[^0-9_]", "");
+        if (TextUtils.isEmpty(safeId)) return;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (webView == null) return;
+            try {
+                String action = like ? "like" : "unlike";
+                String js = "(function(){" +
+                        "try{" +
+                        "  var m=document.cookie.match(/csrftoken=([^;]+)/);" +
+                        "  if(!m||!m[1]) return;" +
+                        "  fetch('/api/v1/web/likes/" + safeId + "/" + action + "/',{" +
+                        "    method:'POST',credentials:'include'," +
+                        "    headers:{'X-CSRFToken':m[1],'X-IG-App-ID':'936619743392459','X-Requested-With':'XMLHttpRequest'}" +
+                        "  }).catch(function(){});" +
+                        "}catch(e){}" +
+                        "})();";
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignore) {
+            }
+        });
+    }
+
+    public void openReelComments(String code) {
+        if (TextUtils.isEmpty(code)) return;
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
+        loadUrlSafe("https://www.instagram.com/reel/" + code + "/");
+    }
+
+    public void openUserProfile(String username) {
+        if (TextUtils.isEmpty(username)) return;
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
+        loadUrlSafe("https://www.instagram.com/" + username + "/");
+    }
+
     public void openReels() {
-        loadUrlSafe(REELS_URL);
+        if (getCapturedReelsCount() > 0) {
+            notifyNativeMode();
+        } else {
+            loadUrlSafe(REELS_URL);
+        }
     }
 
     public void openFeed() {
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
         loadUrlSafe(FEED_URL);
     }
 
     public void openExplore() {
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
         loadUrlSafe(EXPLORE_URL);
     }
 
     public void openDirect() {
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
         loadUrlSafe(DIRECT_URL);
     }
 
     public void openLogin() {
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
         loadUrlSafe(LOGIN_URL);
     }
 
     public void openProfile() {
+        setNativeModeActive(false);
+        notifyWebViewMode(true);
         if (!isLoggedIn()) {
-            openLogin();
+            loadUrlSafe(LOGIN_URL);
             return;
         }
         if (webView == null) {
             preload();
         }
         if (webView != null) {
-            // Find logged-in user's own profile link from Instagram's hidden nav bar, else open accounts/edit
             String js = "(function(){" +
                     "var links=document.querySelectorAll('a[href]');" +
                     "for(var i=0;i<links.length;i++){" +
@@ -232,6 +487,28 @@ public class ReelsWebViewManager {
                     "})();";
             webView.evaluateJavascript(js, null);
         }
+    }
+
+    private void notifyWebViewMode(boolean showBackToReelsPill) {
+        AndroidUtilities.runOnUIThread(() -> {
+            for (ReelsFeedListener l : listeners) {
+                try {
+                    l.onRequestWebViewMode(showBackToReelsPill);
+                } catch (Exception ignore) {
+                }
+            }
+        });
+    }
+
+    private void notifyNativeMode() {
+        AndroidUtilities.runOnUIThread(() -> {
+            for (ReelsFeedListener l : listeners) {
+                try {
+                    l.onRequestNativeMode();
+                } catch (Exception ignore) {
+                }
+            }
+        });
     }
 
     private void loadUrlSafe(String url) {
@@ -252,15 +529,33 @@ public class ReelsWebViewManager {
         }
     }
 
+    public synchronized void clearCapturedReels() {
+        capturedReels.clear();
+        seenKeys.clear();
+        AndroidUtilities.runOnUIThread(() -> {
+            for (ReelsFeedListener l : listeners) {
+                try {
+                    l.onReelsUpdated(new ArrayList<>(), 0);
+                } catch (Exception ignore) {
+                }
+            }
+        });
+    }
+
     public void reload() {
+        clearCapturedReels();
+        setNativeModeActive(false);
         if (webView == null) {
             preload();
             return;
         }
-        webView.reload();
+        webView.loadUrl(REELS_URL);
     }
 
     public void clearSession() {
+        clearCapturedReels();
+        setNativeModeActive(false);
+        notifyWebViewMode(false);
         try {
             CookieManager cm = CookieManager.getInstance();
             cm.removeAllCookies(null);
@@ -281,14 +576,147 @@ public class ReelsWebViewManager {
         return false;
     }
 
+    private void injectReelsNetworkHook(WebView view) {
+        String js = "(function(){" +
+                "if(window.__snNetHookV1) return;" +
+                "window.__snNetHookV1=true;" +
+                "var origPlay=HTMLMediaElement.prototype.play;" +
+                "HTMLMediaElement.prototype.play=function(){" +
+                "  if(window.__snNativeMode){ try{this.muted=true;this.pause();}catch(e){} return Promise.resolve(); }" +
+                "  return origPlay.apply(this,arguments);" +
+                "};" +
+                "function pickBestVideo(vers){" +
+                "  if(!Array.isArray(vers)||!vers.length) return null;" +
+                "  var best=null;" +
+                "  for(var i=0;i<vers.length;i++){" +
+                "    var v=vers[i];" +
+                "    if(!v||!v.url||typeof v.url!=='string') continue;" +
+                "    if(!best){ best=v; continue; }" +
+                "    var w=v.width||0, bw=best.width||0;" +
+                "    if(w>=540 && w<=1080 && (bw<540 || bw>1080 || w>bw)) best=v;" +
+                "  }" +
+                "  return best;" +
+                "}" +
+                "function extractReels(obj, out, depth){" +
+                "  if(!obj || typeof obj!=='object' || depth>14) return;" +
+                "  if(Array.isArray(obj)){" +
+                "    for(var i=0;i<obj.length;i++) extractReels(obj[i], out, depth+1);" +
+                "    return;" +
+                "  }" +
+                "  if(obj.paging_info && obj.paging_info.max_id){ window.__snMaxId=obj.paging_info.max_id; }" +
+                "  if(Array.isArray(obj.video_versions) && obj.video_versions.length>0){" +
+                "    var bv=pickBestVideo(obj.video_versions);" +
+                "    if(bv && bv.url){" +
+                "      var cover='';" +
+                "      if(obj.image_versions2 && Array.isArray(obj.image_versions2.candidates) && obj.image_versions2.candidates.length>0){" +
+                "        cover=obj.image_versions2.candidates[0].url||'';" +
+                "      }" +
+                "      var u=obj.user||obj.owner||{};" +
+                "      var cap='';" +
+                "      if(obj.caption && typeof obj.caption==='object') cap=obj.caption.text||'';" +
+                "      else if(typeof obj.caption==='string') cap=obj.caption;" +
+                "      out.push({" +
+                "        id: String(obj.pk || obj.id || '')," +
+                "        code: String(obj.code || obj.shortcode || '')," +
+                "        videoUrl: bv.url," +
+                "        coverUrl: cover," +
+                "        username: String(u.username || '')," +
+                "        userPicUrl: String(u.profile_pic_url || u.hd_profile_pic_url_info && u.hd_profile_pic_url_info.url || '')," +
+                "        verified: !!u.is_verified," +
+                "        caption: cap," +
+                "        likeCount: Number(obj.like_count || 0)," +
+                "        commentCount: Number(obj.comment_count || 0)," +
+                "        liked: !!obj.has_liked," +
+                "        width: Number(bv.width || obj.original_width || 720)," +
+                "        height: Number(bv.height || obj.original_height || 1280)" +
+                "      });" +
+                "      return;" +
+                "    }" +
+                "  }" +
+                "  var keys=Object.keys(obj);" +
+                "  for(var k=0;k<keys.length;k++){" +
+                "    var val=obj[keys[k]];" +
+                "    if(val && typeof val==='object') extractReels(val, out, depth+1);" +
+                "  }" +
+                "}" +
+                "window.__snParsePayload=function(txt){" +
+                "  if(!txt || txt.indexOf('video_versions')<0) return;" +
+                "  try{" +
+                "    var clean=txt.trim();" +
+                "    if(clean.indexOf('for (;;);')===0) clean=clean.slice(9);" +
+                "    var lines=clean.split('\\n');" +
+                "    var out=[];" +
+                "    for(var i=0;i<lines.length;i++){" +
+                "      var ln=lines[i].trim();" +
+                "      if(!ln || ln.indexOf('video_versions')<0) continue;" +
+                "      try{ extractReels(JSON.parse(ln), out, 0); }catch(e){}" +
+                "    }" +
+                "    if(out.length>0 && window.SuperNovaReels){" +
+                "      window.SuperNovaReels.onReelsJson(JSON.stringify(out));" +
+                "    }" +
+                "  }catch(e){}" +
+                "};" +
+                "var origFetch=window.fetch;" +
+                "if(origFetch){" +
+                "  window.fetch=function(input, init){" +
+                "    var url=typeof input==='string'?input:(input && input.url?input.url:'');" +
+                "    return origFetch.apply(this, arguments).then(function(res){" +
+                "      try{" +
+                "        if(url && (url.indexOf('graphql')>=0 || url.indexOf('clips')>=0 || url.indexOf('reels')>=0 || url.indexOf('feed')>=0)){" +
+                "          res.clone().text().then(function(t){ window.__snParsePayload(t); }).catch(function(){});" +
+                "        }" +
+                "      }catch(e){}" +
+                "      return res;" +
+                "    });" +
+                "  };" +
+                "}" +
+                "var origOpen=XMLHttpRequest.prototype.open;" +
+                "var origSend=XMLHttpRequest.prototype.send;" +
+                "XMLHttpRequest.prototype.open=function(m, u){ this.__snUrl=String(u||''); return origOpen.apply(this, arguments); };" +
+                "XMLHttpRequest.prototype.send=function(){" +
+                "  this.addEventListener('load', function(){" +
+                "    try{" +
+                "      var u=this.__snUrl||'';" +
+                "      if(u.indexOf('graphql')>=0 || u.indexOf('clips')>=0 || u.indexOf('reels')>=0 || u.indexOf('feed')>=0){" +
+                "        if(typeof this.responseText==='string') window.__snParsePayload(this.responseText);" +
+                "      }" +
+                "    }catch(e){}" +
+                "  });" +
+                "  return origSend.apply(this, arguments);" +
+                "};" +
+                "})();";
+        view.evaluateJavascript(js, null);
+    }
+
     private void injectSuperNovaReelsEnhancements(WebView view) {
         String js = "(function(){" +
-                "if(window.__snEnhancedV4) { if(window.__snCleanChrome) window.__snCleanChrome(true); return; }" +
-                "window.__snEnhancedV4 = true;" +
+                // Scan initial SSR <script type="application/json"> payloads for instant Reels extraction!
+                "try{" +
+                "  var scripts=document.querySelectorAll('script[type=\"application/json\"]');" +
+                "  for(var si=0;si<scripts.length;si++){" +
+                "    var tc=scripts[si].textContent||'';" +
+                "    if(tc.indexOf('video_versions')>=0 && window.__snParsePayload){ window.__snParsePayload(tc); }" +
+                "  }" +
+                "}catch(e){}" +
+                // Also fire an immediate authenticated /api/v1/clips/home/ fetch if logged in (gives instant 12 reels for Native ExoPlayer!)
+                "try{" +
+                "  var cm=document.cookie.match(/csrftoken=([^;]+)/);" +
+                "  var hasSess=document.cookie.indexOf('ds_user_id=')>=0;" +
+                "  if(cm && cm[1] && hasSess && !window.__snInitClipsSent){" +
+                "    window.__snInitClipsSent=true;" +
+                "    fetch('/api/v1/clips/home/',{method:'POST',credentials:'include',headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':cm[1],'X-IG-App-ID':'936619743392459','X-Requested-With':'XMLHttpRequest'},body:'page_size=12'})" +
+                "      .then(function(r){return r.text();})" +
+                "      .then(function(t){ if(window.__snParsePayload) window.__snParsePayload(t); })" +
+                "      .catch(function(){});" +
+                "  }" +
+                "}catch(e){}" +
+
+                "if(window.__snEnhancedV5){ if(window.__snCleanChrome) window.__snCleanChrome(); return; }" +
+                "window.__snEnhancedV5=true;" +
                 "var st=document.createElement('style');" +
                 "st.textContent='" +
                 "html,body{background:#000!important;background-color:#000!important;overscroll-behavior:none!important;margin:0!important;padding:0!important;}" +
-                "body.sn-reels-mode,body.sn-reels-mode #mount_0_0_,body.sn-reels-mode [id^=\"mount_0_0\"],body.sn-reels-mode main{background:#000!important;background-color:#000!important;}" +
+                "video{background:#000!important;}" +
                 "video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-webkit-media-controls-overlay-play-button{display:none!important;opacity:0!important;}" +
                 ".sn-pause-wrap{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483640;display:none;flex-direction:column;align-items:center;gap:14px;pointer-events:none;}" +
                 ".sn-pause-wrap.show{display:flex;}" +
@@ -300,7 +728,7 @@ public class ReelsWebViewManager {
                 "';" +
                 "document.head.appendChild(st);" +
 
-                // Build Instagram-style center pause + top mute overlay
+                // WebView fallback pause + mute UI (only used if user is in WebView mode)
                 "var wrap=document.createElement('div'); wrap.className='sn-pause-wrap';" +
                 "var muteBtn=document.createElement('div'); muteBtn.className='sn-mute-btn';" +
                 "var playBtn=document.createElement('div'); playBtn.className='sn-play-btn';" +
@@ -310,152 +738,57 @@ public class ReelsWebViewManager {
                 "wrap.appendChild(muteBtn); wrap.appendChild(playBtn);" +
                 "document.body.appendChild(wrap);" +
 
-                "var activeVideo=null, isTouching=false, lastPath='';" +
+                "var activeVideo=null;" +
                 "function isReelsPage(){ var p=location.pathname||''; return p.indexOf('/reels')>=0 || p.indexOf('/reel/')>=0; }" +
                 "function getActiveVideo(){" +
                 "  var vids=document.getElementsByTagName('video');" +
-                "  var best=null, bestArea=0;" +
-                "  var vh=window.innerHeight||800;" +
+                "  var best=null, bestArea=0, vh=window.innerHeight||800;" +
                 "  for(var i=0;i<vids.length;i++){" +
                 "    var r=vids[i].getBoundingClientRect();" +
-                "    var top=Math.max(0,r.top), bot=Math.min(vh,r.bottom);" +
-                "    var vis=Math.max(0,bot-top);" +
+                "    var vis=Math.max(0,Math.min(vh,r.bottom)-Math.max(0,r.top));" +
                 "    if(vis>bestArea && r.width>150){ bestArea=vis; best=vids[i]; }" +
                 "  }" +
                 "  return best;" +
                 "}" +
-                "function updateMuteIcon(v){ muteBtn.innerHTML=(v && v.muted) ? svgMuted : svgUnmuted; }" +
+                "function updateMuteIcon(v){ muteBtn.innerHTML=(v && v.muted)?svgMuted:svgUnmuted; }" +
                 "function hidePauseUI(){ wrap.classList.remove('show'); }" +
                 "function showPauseUI(v){ updateMuteIcon(v); wrap.classList.add('show'); }" +
 
-                "function onMuteTap(e){" +
-                "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
-                "  var v=activeVideo||getActiveVideo();" +
-                "  if(v){ v.muted=!v.muted; var all=document.getElementsByTagName('video'); for(var i=0;i<all.length;i++){all[i].muted=v.muted;} updateMuteIcon(v); }" +
-                "}" +
-                "function onPlayTap(e){" +
-                "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
-                "  var v=activeVideo||getActiveVideo();" +
-                "  if(v){ v.play().catch(function(){}); } hidePauseUI();" +
-                "}" +
-                "muteBtn.addEventListener('touchend', onMuteTap, true);" +
-                "muteBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }, true);" +
-                "playBtn.addEventListener('touchend', onPlayTap, true);" +
-                "playBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }, true);" +
+                "muteBtn.addEventListener('touchend', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); var v=activeVideo||getActiveVideo(); if(v){ v.muted=!v.muted; var all=document.getElementsByTagName('video'); for(var i=0;i<all.length;i++){all[i].muted=v.muted;} updateMuteIcon(v); } }, true);" +
+                "playBtn.addEventListener('touchend', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); var v=activeVideo||getActiveVideo(); if(v){ v.play().catch(function(){}); } hidePauseUI(); }, true);" +
 
-                // Lightweight, ZERO-lag chrome cleaner & full-height Reels viewport expander (NO MutationObserver!)
-                "window.__snCleanChrome=function(force){" +
-                "  if(isTouching && !force) return;" +
+                // One-shot chrome cleaner triggered ONLY on load & route changes (ZERO setInterval lag!)
+                "window.__snCleanChrome=function(){" +
                 "  var p=location.pathname||'';" +
-                "  var onReels=isReelsPage();" +
-                "  if(onReels) document.body.classList.add('sn-reels-mode'); else document.body.classList.remove('sn-reels-mode');" +
                 "  if(p.indexOf('/accounts/login')>=0) return;" +
                 "  var vw=window.innerWidth||400, vh=window.innerHeight||800;" +
-                // 1) Hide Open App / Use App upsells
-                "  var upsells=document.querySelectorAll('header a, header button, div[role=\"banner\"]');" +
-                "  for(var u=0;u<upsells.length;u++){" +
-                "    var el=upsells[u];" +
-                "    if(el.dataset.snHid) continue;" +
-                "    var t=(el.innerText||'').trim().toLowerCase();" +
-                "    if(t==='open app'||t==='open in app'||t==='use the app'||t==='get the app'||t==='open instagram'){" +
-                "      var hdr=el.closest('header')||el.closest('div[role=\"banner\"]')||el;" +
-                "      hdr.dataset.snHid='1';" +
-                "      hdr.style.setProperty('display','none','important');" +
-                "    }" +
-                "  }" +
-                // 2) Hide Instagram mobile web bottom navigation bar cleanly
-                "  var navAnchors=document.querySelectorAll('a[href=\"/\"], a[href=\"/explore/\"], a[href=\"/reels/\"], a[href*=\"/direct/\"]');" +
+                "  var navAnchors=document.querySelectorAll('a[href=\"/\"], a[href=\"/explore/\"], a[href=\"/reels/\"]');" +
                 "  for(var i=0;i<navAnchors.length;i++){" +
-                "    var a=navAnchors[i];" +
-                "    if(a.offsetParent===null) continue;" +
+                "    var a=navAnchors[i]; if(a.offsetParent===null) continue;" +
                 "    var ar=a.getBoundingClientRect();" +
-                "    if(ar.height<=0 || ar.top < vh*0.72) continue;" +
+                "    if(ar.height<=0 || ar.top < vh*0.75) continue;" +
                 "    var cur=a.parentElement, bar=null;" +
-                "    for(var depth=0; depth<8 && cur && cur!==document.body; depth++){" +
+                "    for(var d=0; d<7 && cur && cur!==document.body; d++){" +
                 "      var cr=cur.getBoundingClientRect();" +
-                "      if(cr.width>=vw*0.85 && cr.height>=36 && cr.height<=185 && cr.bottom>=vh-40 && !cur.querySelector('video')){" +
-                "        bar=cur;" +
-                "      }" +
+                "      if(cr.width>=vw*0.85 && cr.height>=36 && cr.height<=170 && cr.bottom>=vh-40 && !cur.querySelector('video')) bar=cur;" +
                 "      cur=cur.parentElement;" +
                 "    }" +
-                "    if(bar && !bar.dataset.snHid){" +
-                "      bar.dataset.snHid='1';" +
-                "      bar.style.setProperty('display','none','important');" +
-                "      bar.style.setProperty('height','0px','important');" +
-                "      bar.style.setProperty('min-height','0px','important');" +
-                "      bar.style.setProperty('max-height','0px','important');" +
-                "      bar.style.setProperty('padding','0px','important');" +
-                "      bar.style.setProperty('margin','0px','important');" +
-                "      bar.style.setProperty('overflow','hidden','important');" +
-                "    }" +
-                "  }" +
-                // 3) Expand Reels video & scroll containers to 100% full height and black background so ZERO white gap remains!
-                "  if(onReels){" +
-                "    var v=getActiveVideo();" +
-                "    if(v){" +
-                "      var node=v.parentElement;" +
-                "      for(var d=0; d<14 && node && node!==document.documentElement; d++){" +
-                "        if(!node.dataset.snFull){" +
-                "          var r=node.getBoundingClientRect();" +
-                "          var cs=getComputedStyle(node);" +
-                "          var bg=cs.backgroundColor||'';" +
-                "          if(bg && bg!=='rgba(0, 0, 0, 0)' && bg!=='transparent' && bg!=='rgb(0, 0, 0)'){" +
-                "            node.style.setProperty('background-color','#000','important');" +
-                "          }" +
-                "          var pb=parseFloat(cs.paddingBottom)||0;" +
-                "          var mb=parseFloat(cs.marginBottom)||0;" +
-                "          var bot=parseFloat(cs.bottom)||0;" +
-                "          if(pb>=32 && pb<=160){ node.style.setProperty('padding-bottom','0px','important'); }" +
-                "          if(mb>=32 && mb<=160){ node.style.setProperty('margin-bottom','0px','important'); }" +
-                "          if((cs.position==='fixed'||cs.position==='absolute') && bot>=32 && bot<=160){ node.style.setProperty('bottom','0px','important'); }" +
-                "          if(r.width>=vw*0.92 && r.top<=4 && r.height>=vh-165 && r.height<vh-8){" +
-                "            node.style.setProperty('height','100dvh','important');" +
-                "            node.style.setProperty('min-height','100dvh','important');" +
-                "            node.style.setProperty('max-height','100dvh','important');" +
-                "            node.style.setProperty('bottom','0px','important');" +
-                "            node.style.setProperty('padding-bottom','0px','important');" +
-                "          }" +
-                "          node.dataset.snFull='1';" +
-                "        }" +
-                "        node=node.parentElement;" +
-                "      }" +
-                "    }" +
-                // Hide Instagram's native center speaker/mute indicator
-                "    var aud=document.querySelectorAll('button[aria-label*=\"Audio\" i], svg[aria-label*=\"Audio\" i]');" +
-                "    for(var k=0;k<aud.length;k++){" +
-                "      var ae=aud[k];" +
-                "      if(wrap.contains(ae) || ae.dataset.snAud) continue;" +
-                "      var ar2=ae.getBoundingClientRect();" +
-                "      if(ar2.left > vw*0.2 && ar2.right < vw*0.8 && ar2.top > vh*0.25 && ar2.bottom < vh*0.75){" +
-                "        var box=ae.closest('button')||ae.parentElement||ae;" +
-                "        ae.dataset.snAud='1';" +
-                "        box.style.setProperty('opacity','0','important');" +
-                "        box.style.setProperty('pointer-events','none','important');" +
-                "      }" +
-                "    }" +
+                "    if(bar){ bar.style.setProperty('display','none','important'); }" +
                 "  }" +
                 "};" +
-                "setTimeout(function(){ window.__snCleanChrome(true); }, 150);" +
-                "setTimeout(function(){ window.__snCleanChrome(true); }, 800);" +
-                "setTimeout(function(){ window.__snCleanChrome(true); }, 2000);" +
-                "setInterval(function(){" +
-                "  var curP=location.pathname||'';" +
-                "  if(curP!==lastPath){ lastPath=curP; window.__snCleanChrome(true); }" +
-                "  else if(!isTouching){ window.__snCleanChrome(false); }" +
-                "}, 1800);" +
+                "setTimeout(window.__snCleanChrome, 300);" +
+                "setTimeout(window.__snCleanChrome, 1400);" +
+                "var origPush=history.pushState;" +
+                "if(origPush){ history.pushState=function(){ var r=origPush.apply(this,arguments); setTimeout(window.__snCleanChrome, 250); return r; }; }" +
+                "window.addEventListener('popstate', function(){ setTimeout(window.__snCleanChrome, 250); }, {passive:true});" +
+                "window.addEventListener('scroll', function(){ if(wrap.classList.contains('show')) hidePauseUI(); }, {capture:true,passive:true});" +
 
-                // Hide pause UI whenever user scrolls to another reel (passive for 60fps!)
-                "window.addEventListener('scroll',function(){ if(wrap.classList.contains('show')) hidePauseUI(); },{capture:true,passive:true});" +
-
-                // Single tap = Pause/Play (with Mute button above Play), Double tap = Like!
                 "var lastTapTime=0, singleTapTimer=null, downX=0, downY=0, moved=false;" +
                 "function isInteractiveTarget(el, x, y){" +
-                "  if(!el) return true;" +
-                "  if(wrap.contains(el)) return true;" +
+                "  if(!el || wrap.contains(el)) return true;" +
                 "  if(el.closest('button,a,input,textarea,[role=\"dialog\"],[contenteditable=\"true\"]')) return true;" +
                 "  var vw=window.innerWidth||400, vh=window.innerHeight||800;" +
-                "  if(x > vw - 76 || y > vh - 125 || y < 56) return true;" +
-                "  return false;" +
+                "  return (x > vw - 76 || y > vh - 125 || y < 56);" +
                 "}" +
                 "function showHeart(x, y){" +
                 "  var h=document.createElement('div'); h.className='sn-heart';" +
@@ -466,64 +799,25 @@ public class ReelsWebViewManager {
                 "  setTimeout(function(){ h.classList.remove('pop'); h.classList.add('fade'); }, 480);" +
                 "  setTimeout(function(){ if(h.parentNode) h.parentNode.removeChild(h); }, 880);" +
                 "}" +
-                "function triggerLike(v){" +
-                "  var root=v ? (v.closest('article') || v.closest('section') || (v.parentElement && v.parentElement.parentElement && v.parentElement.parentElement.parentElement) || document) : document;" +
-                "  var svgs=root.querySelectorAll('svg[aria-label]');" +
-                "  for(var i=0;i<svgs.length;i++){" +
-                "    var lbl=(svgs[i].getAttribute('aria-label')||'').toLowerCase();" +
-                "    if(lbl==='like' || lbl==='yoqtirish' || lbl==='нравится'){" +
-                "      var btn=svgs[i].closest('button,[role=\"button\"]');" +
-                "      if(btn){ btn.click(); return; }" +
-                "    }" +
-                "  }" +
-                "}" +
-                "document.addEventListener('touchstart',function(e){" +
-                "  isTouching=true;" +
-                "  if(!isReelsPage() || e.touches.length!==1) return;" +
-                "  downX=e.touches[0].clientX; downY=e.touches[0].clientY; moved=false;" +
-                "}, {capture:true,passive:true});" +
-                "document.addEventListener('touchmove',function(e){" +
-                "  if(!e.touches.length) return;" +
-                "  if(Math.abs(e.touches[0].clientX-downX)>14 || Math.abs(e.touches[0].clientY-downY)>14){ moved=true; }" +
-                "}, {capture:true,passive:true});" +
-                "document.addEventListener('touchcancel',function(){ isTouching=false; }, {capture:true,passive:true});" +
+                "document.addEventListener('touchstart',function(e){ if(!isReelsPage()||e.touches.length!==1) return; downX=e.touches[0].clientX; downY=e.touches[0].clientY; moved=false; },{capture:true,passive:true});" +
+                "document.addEventListener('touchmove',function(e){ if(!e.touches.length) return; if(Math.abs(e.touches[0].clientX-downX)>14||Math.abs(e.touches[0].clientY-downY)>14) moved=true; },{capture:true,passive:true});" +
                 "document.addEventListener('touchend',function(e){" +
-                "  isTouching=false;" +
-                "  if(!isReelsPage() || moved) return;" +
-                "  var t=e.changedTouches && e.changedTouches[0];" +
-                "  if(!t) return;" +
+                "  if(window.__snNativeMode || !isReelsPage() || moved) return;" +
+                "  var t=e.changedTouches && e.changedTouches[0]; if(!t) return;" +
                 "  if(isInteractiveTarget(e.target, t.clientX, t.clientY)) return;" +
-                "  var v=getActiveVideo();" +
-                "  if(!v) return;" +
+                "  var v=getActiveVideo(); if(!v) return;" +
                 "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
                 "  var now=Date.now();" +
-                "  if(now - lastTapTime < 340){" +
-                "    lastTapTime=0;" +
-                "    if(singleTapTimer){ clearTimeout(singleTapTimer); singleTapTimer=null; }" +
-                "    hidePauseUI();" +
-                "    if(v.paused){ v.play().catch(function(){}); }" +
-                "    showHeart(t.clientX, t.clientY);" +
-                "    triggerLike(v);" +
+                "  if(now-lastTapTime<320){" +
+                "    lastTapTime=0; if(singleTapTimer){clearTimeout(singleTapTimer);singleTapTimer=null;}" +
+                "    hidePauseUI(); if(v.paused) v.play().catch(function(){}); showHeart(t.clientX, t.clientY);" +
+                "    var svgs=document.querySelectorAll('svg[aria-label]');" +
+                "    for(var i=0;i<svgs.length;i++){ var lbl=(svgs[i].getAttribute('aria-label')||'').toLowerCase(); if(lbl==='like'||lbl==='yoqtirish'||lbl==='нравится'){ var b=svgs[i].closest('button,[role=\"button\"]'); if(b){b.click();break;} } }" +
                 "  } else {" +
-                "    lastTapTime=now;" +
-                "    var vx=v;" +
-                "    if(singleTapTimer){ clearTimeout(singleTapTimer); }" +
-                "    singleTapTimer=setTimeout(function(){" +
-                "      singleTapTimer=null;" +
-                "      lastTapTime=0;" +
-                "      activeVideo=vx;" +
-                "      if(vx.paused){ vx.play().catch(function(){}); hidePauseUI(); }" +
-                "      else { vx.pause(); showPauseUI(vx); }" +
-                "    }, 340);" +
+                "    lastTapTime=now; var vx=v;" +
+                "    singleTapTimer=setTimeout(function(){ singleTapTimer=null; lastTapTime=0; activeVideo=vx; if(vx.paused){ vx.play().catch(function(){}); hidePauseUI(); } else { vx.pause(); showPauseUI(vx); } }, 320);" +
                 "  }" +
                 "}, true);" +
-                "['pointerup','click'].forEach(function(evName){" +
-                "  document.addEventListener(evName,function(e){" +
-                "    if(!isReelsPage() || moved) return;" +
-                "    if(isInteractiveTarget(e.target, e.clientX, e.clientY)) return;" +
-                "    if(getActiveVideo()){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }" +
-                "  }, true);" +
-                "});" +
                 "})();";
         view.evaluateJavascript(js, null);
     }

@@ -378,11 +378,13 @@ public class LimitPreviewView extends LinearLayout implements Theme.Colorable {
         spannableStringBuilder.append("d").setSpan(new ColoredImageSpan(icon), 0, 1, 0);
         spannableStringBuilder.append(" ").setSpan(new RelativeSizeSpan(0.8f), 1, 2, 0);
         spannableStringBuilder.append(allowShort && currentValue > 1200 ? LocaleController.formatShortNumber(currentValue, null) : LocaleController.formatNumber(currentValue, ','));
-        final int startIndex = spannableStringBuilder.length();
-        spannableStringBuilder.append(" / ");
-        spannableStringBuilder.append(allowShort && totalValue > 1200 ? LocaleController.formatShortNumber(totalValue, null) : LocaleController.formatNumber(totalValue, ','));
-        spannableStringBuilder.setSpan(new EllipsizeSpanAnimator.TextAlphaSpan(0xAA), startIndex, spannableStringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        spannableStringBuilder.setSpan(new RelativeSizeSpan(.65f), startIndex, spannableStringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (totalValue > 0) {
+            final int startIndex = spannableStringBuilder.length();
+            spannableStringBuilder.append(" / ");
+            spannableStringBuilder.append(allowShort && totalValue > 1200 ? LocaleController.formatShortNumber(totalValue, null) : LocaleController.formatNumber(totalValue, ','));
+            spannableStringBuilder.setSpan(new EllipsizeSpanAnimator.TextAlphaSpan(0xAA), startIndex, spannableStringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            spannableStringBuilder.setSpan(new RelativeSizeSpan(.65f), startIndex, spannableStringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         limitIcon.setText(spannableStringBuilder, animated);
         limitIcon.requestLayout();
     }
@@ -706,7 +708,7 @@ public class LimitPreviewView extends LinearLayout implements Theme.Colorable {
         setPremiumCountColor(isRatingNegative);
         setDefaultTextColor(true);
 
-        setIconValue((int) rating.stars, (int) rating.next_level_stars, true, false);
+        setIconValue((int) Math.min(rating.stars, Integer.MAX_VALUE), (int) Math.min(rating.next_level_stars, Integer.MAX_VALUE), true, false);
         isBoostsStyle = true;
         isSimpleStyle = true;
         isRatingStyle = true;
@@ -746,7 +748,7 @@ public class LimitPreviewView extends LinearLayout implements Theme.Colorable {
             setPremiumCountColor(isRatingNegative);
             setDefaultTextColor(true);
 
-            setIconValue((int) to.stars, (int) to.next_level_stars, true, false);
+            setIconValue((int) Math.min(to.stars, Integer.MAX_VALUE), (int) Math.min(to.next_level_stars, Integer.MAX_VALUE), true, false);
         } else if (to.level > from.level) {
             if (from.stars <= 0) {
 //                defaultText.setText("");
