@@ -276,15 +276,16 @@ public class ReelsWebViewManager {
 
     private void injectSuperNovaReelsEnhancements(WebView view) {
         String js = "(function(){" +
-                "if(window.__snEnhancedV2) { if(window.__snCleanChrome) window.__snCleanChrome(); return; }" +
-                "window.__snEnhancedV2 = true;" +
+                "if(window.__snEnhancedV3) { if(window.__snCleanChrome) window.__snCleanChrome(); return; }" +
+                "window.__snEnhancedV3 = true;" +
                 "var st=document.createElement('style');" +
                 "st.textContent='" +
                 "html,body{background:#000!important;overscroll-behavior:none!important;}" +
+                "video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-webkit-media-controls-overlay-play-button{display:none!important;opacity:0!important;}" +
                 ".sn-pause-wrap{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483640;display:none;flex-direction:column;align-items:center;gap:14px;pointer-events:none;}" +
                 ".sn-pause-wrap.show{display:flex;}" +
-                ".sn-mute-btn{width:40px;height:40px;border-radius:50%;background:rgba(15,15,20,0.68);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(255,255,255,0.18);box-shadow:0 4px 16px rgba(0,0,0,0.45);}" +
-                ".sn-play-btn{width:68px;height:68px;border-radius:50%;background:rgba(15,15,20,0.62);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(255,255,255,0.16);box-shadow:0 6px 24px rgba(0,0,0,0.5);}" +
+                ".sn-mute-btn{width:42px;height:42px;border-radius:50%;background:rgba(15,15,20,0.72);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(255,255,255,0.2);box-shadow:0 4px 16px rgba(0,0,0,0.45);}" +
+                ".sn-play-btn{width:68px;height:68px;border-radius:50%;background:rgba(15,15,20,0.66);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(255,255,255,0.18);box-shadow:0 6px 24px rgba(0,0,0,0.5);}" +
                 ".sn-heart{position:fixed;z-index:2147483641;pointer-events:none;transform:translate(-50%,-50%) scale(0.3);opacity:0;transition:transform 0.28s cubic-bezier(.17,.89,.32,1.28),opacity 0.35s ease;filter:drop-shadow(0 6px 18px rgba(0,0,0,0.55));}" +
                 ".sn-heart.pop{transform:translate(-50%,-50%) scale(1.15);opacity:1;}" +
                 ".sn-heart.fade{transform:translate(-50%,-50%) scale(1.45);opacity:0;}" +
@@ -318,59 +319,78 @@ public class ReelsWebViewManager {
                 "function hidePauseUI(){ wrap.classList.remove('show'); }" +
                 "function showPauseUI(v){ updateMuteIcon(v); wrap.classList.add('show'); }" +
 
-                "muteBtn.addEventListener('click',function(e){" +
+                "function onMuteTap(e){" +
                 "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
                 "  var v=activeVideo||getActiveVideo();" +
                 "  if(v){ v.muted=!v.muted; document.querySelectorAll('video').forEach(function(x){x.muted=v.muted;}); updateMuteIcon(v); }" +
-                "}, true);" +
-                "playBtn.addEventListener('click',function(e){" +
+                "}" +
+                "function onPlayTap(e){" +
                 "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
                 "  var v=activeVideo||getActiveVideo();" +
                 "  if(v){ v.play().catch(function(){}); } hidePauseUI();" +
-                "}, true);" +
+                "}" +
+                "muteBtn.addEventListener('touchend', onMuteTap, true);" +
+                "muteBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }, true);" +
+                "playBtn.addEventListener('touchend', onPlayTap, true);" +
+                "playBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }, true);" +
 
-                // Clean top/bottom Instagram web bars
+                // Aggressively hide Instagram mobile web bottom bar & Open App banners
                 "window.__snCleanChrome=function(){" +
                 "  var p=location.pathname||'';" +
                 "  if(p.indexOf('/accounts/login')>=0) return;" +
-                "  var vh=window.innerHeight||800;" +
-                // Hide Open App / Use App upsells
+                "  var vw=window.innerWidth||400, vh=window.innerHeight||800;" +
+                // 1) Hide Open App / Use App upsells
                 "  document.querySelectorAll('a,button,div[role=\"button\"],div[role=\"banner\"]').forEach(function(el){" +
                 "    var t=(el.innerText||'').trim().toLowerCase();" +
                 "    if(t==='open app'||t==='open in app'||t==='use the app'||t==='get the app'||t==='open instagram'){" +
                 "      var hdr=el.closest('header')||el.closest('nav')||el.parentElement;" +
-                "      if(hdr && hdr.getBoundingClientRect().height<95 && hdr.getBoundingClientRect().top<95){ hdr.style.display='none'; }" +
-                "      else { el.style.display='none'; }" +
+                "      if(hdr && hdr.getBoundingClientRect().height<95 && hdr.getBoundingClientRect().top<95){ hdr.style.setProperty('display','none','important'); }" +
+                "      else { el.style.setProperty('display','none','important'); }" +
                 "    }" +
                 "  });" +
-                // Hide Instagram mobile web bottom navigation bar (white bar with Home/Search/Reels/DM/Profile)
-                "  document.querySelectorAll('div,nav,section,footer').forEach(function(el){" +
-                "    if(el.dataset.snHid) return;" +
-                "    var cs=getComputedStyle(el);" +
-                "    if(cs.position!=='fixed' && cs.position!=='sticky') return;" +
+                // 2) Hide Instagram mobile web bottom navigation bar (whether fixed, sticky, or flex-bottom)
+                "  var candidates=document.querySelectorAll('nav,footer,div[role=\"tablist\"],div');" +
+                "  for(var i=0;i<candidates.length;i++){" +
+                "    var el=candidates[i];" +
+                "    if(el.dataset.snHid || el===wrap || wrap.contains(el)) continue;" +
                 "    var r=el.getBoundingClientRect();" +
-                "    if(r.height>36 && r.height<86 && r.width>window.innerWidth*0.85 && r.bottom>=vh-8){" +
-                "      if(el.querySelector('a[href=\"/\"]') && (el.querySelector('a[href*=\"/explore\"]') || el.querySelector('a[href*=\"/reels\"]'))){" +
+                "    if(r.height>=38 && r.height<=84 && r.width>=vw*0.85 && r.bottom>=vh-16 && r.top>=vh-96){" +
+                "      var links=el.querySelectorAll('a[href], [role=\"link\"], svg');" +
+                "      var hasHome=!!(el.querySelector('a[href=\"/\"]') || el.querySelector('svg[aria-label=\"Home\"]') || el.querySelector('svg[aria-label=\"Главная\"]'));" +
+                "      var hasNav=!!(el.querySelector('a[href*=\"/explore\"]') || el.querySelector('a[href*=\"/reels\"]') || el.querySelector('svg[aria-label=\"Reels\"]') || el.querySelector('svg[aria-label=\"Search\"]'));" +
+                "      if((hasHome && hasNav) || (links.length>=4 && el.querySelectorAll('a[href]').length>=3 && !el.querySelector('video'))){" +
                 "        el.dataset.snHid='1';" +
+                "        el.style.setProperty('display','none','important');" +
                 "        el.style.setProperty('height','0px','important');" +
-                "        el.style.setProperty('min-height','0px','important');" +
-                "        el.style.setProperty('opacity','0','important');" +
-                "        el.style.setProperty('pointer-events','none','important');" +
+                "        el.style.setProperty('max-height','0px','important');" +
                 "        el.style.setProperty('overflow','hidden','important');" +
-                "        el.style.setProperty('border','none','important');" +
+                "        el.style.setProperty('pointer-events','none','important');" +
                 "      }" +
                 "    }" +
-                "  });" +
+                "  }" +
+                // 3) Hide Instagram's native center speaker/mute toast & giant play overlay inside reels
+                "  if(p.indexOf('/reels')>=0 || p.indexOf('/reel/')>=0){" +
+                "    document.querySelectorAll('button[aria-label*=\"Audio\" i], button[aria-label*=\"audio\" i], div[aria-label*=\"Audio\" i], svg[aria-label*=\"Audio\" i]').forEach(function(el){" +
+                "      if(wrap.contains(el)) return;" +
+                "      var r=el.getBoundingClientRect();" +
+                "      if(r.left > vw*0.2 && r.right < vw*0.8 && r.top > vh*0.25 && r.bottom < vh*0.75){" +
+                "        var box=el.closest('button')||el.parentElement||el;" +
+                "        box.style.setProperty('opacity','0','important');" +
+                "        box.style.setProperty('pointer-events','none','important');" +
+                "      }" +
+                "    });" +
+                "  }" +
                 "};" +
                 "window.__snCleanChrome();" +
                 "new MutationObserver(window.__snCleanChrome).observe(document.documentElement,{childList:true,subtree:true});" +
+                "setInterval(window.__snCleanChrome, 1200);" +
 
                 // Hide pause UI whenever user scrolls to another reel
-                "var scrollTimer=null;" +
                 "window.addEventListener('scroll',function(){ hidePauseUI(); },true);" +
 
                 // Single tap = Pause/Play (with Mute button above Play), Double tap = Like!
-                "var lastTapTime=0, singleTapTimer=null, downX=0, downY=0, moved=false;" +
+                // Intercept touch/pointer/click so Instagram's native mute toggle NEVER fires on Reels tap.
+                "var lastTapTime=0, singleTapTimer=null, downX=0, downY=0, moved=false, lastHandledAt=0;" +
                 "function isReelsPage(){ var p=location.pathname||''; return p.indexOf('/reels')>=0 || p.indexOf('/reel/')>=0; }" +
                 "function isInteractiveTarget(el, x, y){" +
                 "  if(!el) return true;" +
@@ -390,7 +410,7 @@ public class ReelsWebViewManager {
                 "  setTimeout(function(){ if(h.parentNode) h.parentNode.removeChild(h); }, 880);" +
                 "}" +
                 "function triggerLike(v){" +
-                "  var root=v ? (v.closest('article') || v.closest('section') || v.parentElement.parentElement.parentElement || document) : document;" +
+                "  var root=v ? (v.closest('article') || v.closest('section') || (v.parentElement && v.parentElement.parentElement && v.parentElement.parentElement.parentElement) || document) : document;" +
                 "  var svgs=root.querySelectorAll('svg[aria-label]');" +
                 "  for(var i=0;i<svgs.length;i++){" +
                 "    var lbl=(svgs[i].getAttribute('aria-label')||'').toLowerCase();" +
@@ -408,29 +428,44 @@ public class ReelsWebViewManager {
                 "  if(!e.touches.length) return;" +
                 "  if(Math.abs(e.touches[0].clientX-downX)>14 || Math.abs(e.touches[0].clientY-downY)>14){ moved=true; }" +
                 "}, true);" +
-                "document.addEventListener('click',function(e){" +
+                "document.addEventListener('touchend',function(e){" +
                 "  if(!isReelsPage() || moved) return;" +
-                "  if(isInteractiveTarget(e.target, e.clientX, e.clientY)) return;" +
+                "  var t=e.changedTouches && e.changedTouches[0];" +
+                "  if(!t) return;" +
+                "  if(isInteractiveTarget(e.target, t.clientX, t.clientY)) return;" +
                 "  var v=getActiveVideo();" +
                 "  if(!v) return;" +
                 "  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();" +
                 "  var now=Date.now();" +
-                "  if(now - lastTapTime < 260){" +
+                "  lastHandledAt=now;" +
+                "  if(now - lastTapTime < 340){" +
                 "    lastTapTime=0;" +
                 "    if(singleTapTimer){ clearTimeout(singleTapTimer); singleTapTimer=null; }" +
-                "    showHeart(e.clientX, e.clientY);" +
+                "    hidePauseUI();" +
+                "    if(v.paused){ v.play().catch(function(){}); }" +
+                "    showHeart(t.clientX, t.clientY);" +
                 "    triggerLike(v);" +
                 "  } else {" +
                 "    lastTapTime=now;" +
                 "    var vx=v;" +
+                "    if(singleTapTimer){ clearTimeout(singleTapTimer); }" +
                 "    singleTapTimer=setTimeout(function(){" +
                 "      singleTapTimer=null;" +
+                "      lastTapTime=0;" +
                 "      activeVideo=vx;" +
                 "      if(vx.paused){ vx.play().catch(function(){}); hidePauseUI(); }" +
                 "      else { vx.pause(); showPauseUI(vx); }" +
-                "    }, 240);" +
+                "    }, 340);" +
                 "  }" +
                 "}, true);" +
+                // Block Instagram's own pointerup/click on video surface so its native mute toast never triggers
+                "['pointerdown','pointerup','click'].forEach(function(evName){" +
+                "  document.addEventListener(evName,function(e){" +
+                "    if(!isReelsPage() || moved) return;" +
+                "    if(isInteractiveTarget(e.target, e.clientX, e.clientY)) return;" +
+                "    if(getActiveVideo()){ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }" +
+                "  }, true);" +
+                "});" +
                 "})();";
         view.evaluateJavascript(js, null);
     }

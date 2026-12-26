@@ -368,7 +368,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
         aboveTitleView = new FrameLayout(context);
         aboveTitleView.setClickable(true);
-        iconTextureView = new GLIconTextureView(context, GLIconRenderer.DIALOG_STYLE, Icon3D.TYPE_GOLDEN_STAR);
+        iconTextureView = new GLIconTextureView(context, GLIconRenderer.DIALOG_STYLE, Icon3D.TYPE_STAR);
         iconTextureView.mRenderer.colorKey1 = Theme.key_premiumGradient2;
         iconTextureView.mRenderer.colorKey2 = Theme.key_premiumGradient3;
         iconTextureView.mRenderer.updateColors();
@@ -876,7 +876,8 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
         items.add(UItem.asShadow(null));
 
-        if (getMessagesController().config.starrefConnectAllowed.get()) {
+        // SuperNova: hide Telegram affiliate program banner on SuperStars page
+        if (false && getMessagesController().config.starrefConnectAllowed.get()) {
             items.add(AffiliateProgramFragment.ColorfulTextCell.Factory.as(BUTTON_AFFILIATE, getThemedColor(Theme.key_color_green), R.drawable.filled_earn_stars, applyNewSpan(getString(R.string.UserAffiliateProgramRowTitle)), getString(R.string.UserAffiliateProgramRowText)));
             items.add(UItem.asShadow(null));
         }

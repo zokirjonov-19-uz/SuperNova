@@ -168,10 +168,82 @@ public class SuperNovaApiClient {
             }
         }
         conn.disconnect();
+        if (code == 401 || code == 403) {
+            // If a non-bootstrap call failed auth, refresh deviceToken once and retry
+            if (!path.startsWith("/api/v1/bootstrap")) {
+                try {
+                    int acc = UserConfig.selectedAccount;
+                    long uid = UserConfig.getInstance(acc).getClientUserId();
+                    if (uid > 0) {
+                        String refreshed = refreshDeviceTokenSync(acc, uid);
+                        if (!TextUtils.isEmpty(refreshed) && !refreshed.equals(token)) {
+                            return httpRequestNoRetry(method, path, jsonBody, refreshed);
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
+        }
         if (code < 200 || code >= 300) {
             throw new RuntimeException("HTTP " + code + ": " + sb.toString());
         }
         return sb.toString();
+    }
+
+    private static String httpRequestNoRetry(String method, String path, String jsonBody, String token) throws Exception {
+        String base = SuperNovaConfig.getApiBaseUrl();
+        URL url = new URL(base + path);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("Accept", "application/json");
+        if (!TextUtils.isEmpty(token)) {
+            conn.setRequestProperty("X-SuperNova-Token", token);
+        }
+        if (jsonBody != null) {
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bytes);
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (stream != null) {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new RuntimeException("HTTP " + code + ": " + sb.toString());
+        }
+        return sb.toString();
+    }
+
+    private static String refreshDeviceTokenSync(int account, long myId) {
+        try {
+            JsonObject req = new JsonObject();
+            req.addProperty("telegramId", String.valueOf(myId));
+            req.addProperty("deviceId", SuperNovaConfig.getDeviceId());
+            String resp = httpRequestNoRetry("POST", "/api/v1/bootstrap", req.toString(), "");
+            JsonObject json = GSON.fromJson(resp, JsonObject.class);
+            if (json != null && json.has("deviceToken") && !json.get("deviceToken").isJsonNull()) {
+                String newToken = json.get("deviceToken").getAsString();
+                if (!TextUtils.isEmpty(newToken)) {
+                    SuperNovaConfig.setDeviceToken(myId, newToken);
+                    return newToken;
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        return "";
     }
 
     private static ReceivedGift parseReceivedGift(JsonObject g) {

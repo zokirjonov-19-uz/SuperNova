@@ -5,24 +5,33 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DocumentObject;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.supernova.SuperNovaApiClient;
 import org.telegram.messenger.supernova.SuperNovaConfig;
 import org.telegram.messenger.supernova.SuperNovaGiftsBridge;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
@@ -59,18 +68,12 @@ public class SuperNovaAdminActivity extends UniversalFragment {
     }
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     protected CharSequence getTitle() {
         return "SuperNova Admin Panel";
     }
 
     @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
         View view = super.createView(context);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
@@ -105,19 +108,102 @@ public class SuperNovaAdminActivity extends UniversalFragment {
         });
     }
 
+    private TL_stars.StarGift findCatalogGiftById(long tgGiftId) {
+        StarsController sc = StarsController.getInstance(currentAccount);
+        if (sc != null && sc.gifts != null) {
+            for (int i = 0; i < sc.gifts.size(); i++) {
+                TL_stars.StarGift g = sc.gifts.get(i);
+                if (g != null && g.id == tgGiftId) {
+                    return g;
+                }
+            }
+        }
+        return null;
+    }
+
+    private View buildTelegramGiftRow(Context ctx, TL_stars.StarGift catalogGift, String title, String subtitle, String rightBadge, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(10), dp(16), dp(10));
+        row.setBackground(Theme.getSelectorDrawable(false));
+        row.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        BackupImageView stickerView = new BackupImageView(ctx);
+        stickerView.setAspectFit(true);
+        if (catalogGift != null && catalogGift.sticker != null) {
+            TLRPC.Document doc = catalogGift.sticker;
+            SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(doc, Theme.key_windowBackgroundGray, 0.25f);
+            stickerView.setImage(ImageLocation.getForDocument(doc), "42_42", svgThumb, catalogGift);
+        } else {
+            stickerView.setImageResource(R.drawable.msg_gift_premium);
+        }
+        row.addView(stickerView, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL, 0, 0, 14, 0));
+
+        LinearLayout texts = new LinearLayout(ctx);
+        texts.setOrientation(LinearLayout.VERTICAL);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        tvTitle.setTypeface(AndroidUtilities.bold());
+        tvTitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, getResourceProvider()));
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(tvTitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText(subtitle);
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        tvSub.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, getResourceProvider()));
+        tvSub.setSingleLine(true);
+        tvSub.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(tvSub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+
+        row.addView(texts, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL));
+
+        if (!TextUtils.isEmpty(rightBadge)) {
+            TextView badge = new TextView(ctx);
+            badge.setText(rightBadge);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            badge.setTypeface(AndroidUtilities.bold());
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            GradientDrawable pill = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFF6366F1, 0xFF8B5CF6}
+            );
+            pill.setCornerRadius(dp(12));
+            badge.setBackground(pill);
+            row.addView(badge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 10, 0, 0, 0));
+        }
+
+        if (onClick != null) {
+            row.setOnClickListener(onClick);
+        }
+        return row;
+    }
+
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         limitedList.clear();
         limitedList.addAll(SuperNovaConfig.getLimitedGifts());
+        Context ctx = getContext();
 
         // 1. Limited Gifts
         items.add(UItem.asHeader("Cheklangan (Limited) hadyalar"));
         items.add(UItem.asButton(ID_ADD_LIMITED, R.drawable.msg_gift_premium, "Cheklangan hadya sotuvga qo‘yish").accent());
         for (int i = 0; i < limitedList.size(); i++) {
-            SuperNovaConfig.LimitedGiftConfig lg = limitedList.get(i);
-            String title = (TextUtils.isEmpty(lg.title) ? "Gift #" + lg.tgGiftId : lg.title) + " (" + lg.remaining + "/" + lg.totalSupply + ")";
-            String val = lg.stars + " ⭐ · " + (lg.canUpgrade ? "Upg ✅" : "Oddiy");
-            items.add(UItem.asButton(ID_LIMITED_BASE + i, title, val));
+            final SuperNovaConfig.LimitedGiftConfig lg = limitedList.get(i);
+            String title = TextUtils.isEmpty(lg.title) ? ("Gift #" + lg.tgGiftId) : lg.title;
+            String sub = "Qoldi: " + lg.remaining + "/" + lg.totalSupply + " · " + (lg.canUpgrade ? "Upgrade ochiq ✅" : "Oddiy (Upgrade yopiq)");
+            String badge = lg.stars + " ⭐";
+            if (ctx != null) {
+                View row = buildTelegramGiftRow(ctx, findCatalogGiftById(lg.tgGiftId), title, sub, badge, v -> showEditLimitedGiftActions(lg));
+                items.add(UItem.asCustom(ID_LIMITED_BASE + i, row));
+            } else {
+                items.add(UItem.asButton(ID_LIMITED_BASE + i, title, badge));
+            }
         }
         items.add(UItem.asShadow("Cheklanmagan hadyalar doim sotuvda qoladi. Bu yerdan cheklangan hadyalarni soni va narxi bilan chiqarishingiz, darhol yoki keyinchalik Upgrade ochishingiz mumkin."));
 
@@ -202,18 +288,51 @@ public class SuperNovaAdminActivity extends UniversalFragment {
             BulletinFactory.of(this).createSimpleBulletin(R.raw.error, "Gift katalogi hali yuklanmoqda, birozdan so‘ng qayta bosing").show();
             return;
         }
-        int count = Math.min(candidates.size(), 30);
-        CharSequence[] labels = new CharSequence[count];
+
+        BottomSheet sheet = new BottomSheet(ctx, false, getResourceProvider());
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(0, dp(12), 0, dp(16));
+
+        TextView header = new TextView(ctx);
+        header.setText("Cheklangan hadya tanlang");
+        header.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
+        header.setTypeface(AndroidUtilities.bold());
+        header.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, getResourceProvider()));
+        header.setPadding(dp(20), dp(4), dp(20), dp(4));
+        root.addView(header);
+
+        TextView hint = new TextView(ctx);
+        hint.setText("Hadya ustiga bosing — narxi, soni va Upgrade holatini belgilab sotuvga chiqarasiz:");
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        hint.setTextColor(Theme.getColor(Theme.key_dialogTextGray3, getResourceProvider()));
+        hint.setPadding(dp(20), 0, dp(20), dp(12));
+        root.addView(hint);
+
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int count = Math.min(candidates.size(), 45);
         for (int i = 0; i < count; i++) {
-            TL_stars.StarGift g = candidates.get(i);
+            final TL_stars.StarGift g = candidates.get(i);
             String name = !TextUtils.isEmpty(g.title) ? g.title : ("Limited Gift #" + (i + 1));
-            labels[i] = name + " (" + g.stars + " ⭐ · ID: " + g.id + ")";
+            String sub = "ID: " + g.id + (g.limited ? " · Cheklangan" : " · Standart");
+            View row = buildTelegramGiftRow(ctx, g, name, sub, g.stars + " ⭐", v -> {
+                sheet.dismiss();
+                showConfigureLimitedGiftDialog(g, null);
+            });
+            list.addView(row);
+            if (i < count - 1) {
+                View div = new View(ctx);
+                div.setBackgroundColor(Theme.getColor(Theme.key_divider, getResourceProvider()));
+                list.addView(div, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1, 70, 0, 16, 0));
+            }
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(ctx, getResourceProvider());
-        b.setTitle("Cheklangan hadya tanlang");
-        b.setItems(labels, (d, which) -> showConfigureLimitedGiftDialog(candidates.get(which), null));
-        b.setNegativeButton("Bekor qilish", null);
-        showDialog(b.create());
+        scroll.addView(list, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, dp(420)));
+
+        sheet.setCustomView(root);
+        showDialog(sheet);
     }
 
     private void showConfigureLimitedGiftDialog(TL_stars.StarGift catalogGift, SuperNovaConfig.LimitedGiftConfig existing) {

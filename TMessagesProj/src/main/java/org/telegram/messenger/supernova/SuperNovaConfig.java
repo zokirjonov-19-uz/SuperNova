@@ -326,10 +326,13 @@ public class SuperNovaConfig {
     public static void applyUserFullVisuals(TLRPC.UserFull userFull) {
         if (userFull == null || userFull.id <= 0) return;
         long spent = getUserSpentStars(userFull.id);
-        if (spent <= 0) return;
-        long existingStars = userFull.stars_rating != null ? userFull.stars_rating.stars : 0L;
-        if (userFull.stars_rating == null || spent > existingStars) {
-            userFull.stars_rating = buildSuperNovaRating(spent);
+        boolean isCurrentUser = false;
+        try {
+            isCurrentUser = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId() == userFull.id;
+        } catch (Exception ignore) {
+        }
+        if (spent > 0 || isCurrentUser || premiumUserIds.contains(userFull.id)) {
+            userFull.stars_rating = buildSuperNovaRating(Math.max(0L, spent));
             userFull.flags2 |= 16384;
         }
     }

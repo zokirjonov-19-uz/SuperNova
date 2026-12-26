@@ -2795,15 +2795,13 @@ public class StarsController {
 
                     @Override
                     public void onError(String error) {
-                        final BaseFragment fragment = LaunchActivity.getLastFragment();
-                        BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
                         String errCode = error != null && error.contains("STARGIFT_USAGE_LIMITED") ? "STARGIFT_USAGE_LIMITED" : error;
                         String msg = error != null && error.contains("insufficient_stars")
                                 ? "SuperStars balansingiz yetarli emas!"
                                 : (error != null && error.contains("STARGIFT_USAGE_LIMITED")
                                     ? "Bu cheklangan hadya tugab qoldi!"
                                     : "Hadya yuborishda xatolik: " + error);
-                        b.createSimpleBulletin(R.raw.error, msg).ignoreDetach().show();
+                        BulletinFactory.global().createSimpleBulletin(R.raw.error, msg).ignoreDetach().show();
                         if (whenDone != null) {
                             whenDone.run(false, errCode);
                         }

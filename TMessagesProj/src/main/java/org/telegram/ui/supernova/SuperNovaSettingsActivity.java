@@ -53,18 +53,12 @@ public class SuperNovaSettingsActivity extends UniversalFragment {
     }
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     protected CharSequence getTitle() {
         return "SuperNova Privacy & Ghost";
     }
 
     @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
         View view = super.createView(context);
         listView.setSections();
         listView.setSectionsDrawBackground(true);

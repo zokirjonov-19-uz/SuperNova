@@ -3811,6 +3811,30 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "SuperNova";
+        themeInfo.assetName = "supernova.attheme";
+        themeInfo.previewBackgroundColor = 0xff0B0E1D;
+        themeInfo.previewInColor = 0xff1A203D;
+        themeInfo.previewOutColor = 0xff6D5DFB;
+        themeInfo.sortIndex = 0;
+        themeInfo.setAccentColorOptions(
+                new int[]    { 0xFF7C3AED, 0xFF38BDF8, 0xFFA855F7, 0xFF6366F1, 0xFFEC4899 },
+                new int[]    { 0xFF4F46E5, 0xFF0284C7, 0xFF7C3AED, 0xFF4338CA, 0xFFDB2777 },
+                new int[]    { 0xFF06B6D4, 0xFF818CF8, 0xFF38BDF8, 0xFF8B5CF6, 0xFF7C3AED },
+                new int[]    { 0xFF090B16, 0xFF07111E, 0xFF0D0819, 0xFF0A0D1F, 0xFF140916 },
+                new int[]    { 0xFF131830, 0xFF0C1C30, 0xFF180E2B, 0xFF121833, 0xFF210F24 },
+                new int[]    { 0xFF0B0E1D, 0xFF081424, 0xFF100A1F, 0xFF0B1026, 0xFF170B1A },
+                new int[]    { 0xFF181E3B, 0xFF10243D, 0xFF21143B, 0xFF161D3D, 0xFF2B142E },
+                new int[]    {          0,          1,          2,          3,          4 },
+                new String[] { "YIxYGEALQVADAAAAA3QbEH0AowY", "F5oWoCs7QFACAAAAgf2bD_mg8Bw", "dhf9pceaQVACAAAAbzdVo4SCiZA", "fqv01SQemVIBAAAApND8LDRUhRU", "9LW_RcoOSVACAAAAFTk3DTyXN-M" },
+                new int[]    {         45,        135,          0,        180,         45 },
+                new int[]    {         40,         42,         44,         40,         42 }
+        );
+        sortAccents(themeInfo);
+        themes.add(0, themeInfo);
+        themesDict.put("SuperNova", themeInfo);
+
         String themesString = themeConfig.getString("themes2", null);
 
         int remoteVersion = themeConfig.getInt("remote_version", 0);

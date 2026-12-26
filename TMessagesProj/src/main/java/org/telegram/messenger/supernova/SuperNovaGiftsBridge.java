@@ -137,20 +137,35 @@ public class SuperNovaGiftsBridge {
                 // Unlimited gifts remain available for sale forever, without Upgrade
                 g.can_upgrade = false;
                 g.upgrade_stars = 0L;
+                g.availability_resale = 0;
                 g.flags &= ~8;
+            } else {
+                // Non-admin Telegram limited/resell gifts stay in sc.gifts for Admin picker,
+                // but hide resell badge
+                g.availability_resale = 0;
+            }
+        }
+
+        // Public store lists show ONLY Admin-published limited gifts + unlimited gifts
+        ArrayList<TL_stars.StarGift> storeList = new ArrayList<>();
+        for (int i = 0; i < gifts.size(); i++) {
+            TL_stars.StarGift g = gifts.get(i);
+            if (g == null) continue;
+            if (byId.containsKey(g.id) || !g.limited) {
+                storeList.add(g);
             }
         }
 
         if (sortedGifts != null) {
             sortedGifts.clear();
-            sortedGifts.addAll(gifts);
+            sortedGifts.addAll(storeList);
             Collections.sort(sortedGifts, Comparator
                     .comparingInt((TL_stars.StarGift a) -> (byId.containsKey(a.id) && !a.sold_out ? 0 : 1))
                     .thenComparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)));
         }
         if (birthdaySortedGifts != null) {
             birthdaySortedGifts.clear();
-            birthdaySortedGifts.addAll(gifts);
+            birthdaySortedGifts.addAll(storeList);
             Collections.sort(birthdaySortedGifts, Comparator
                     .comparingInt((TL_stars.StarGift a) -> (byId.containsKey(a.id) && !a.sold_out ? 0 : 1))
                     .thenComparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0))
