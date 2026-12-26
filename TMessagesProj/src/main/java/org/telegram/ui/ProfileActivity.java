@@ -8116,7 +8116,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (editRow(view, position)) return true;
 
             final TLRPC.User user = getMessagesController().getUser(userId);
-            if (user == null || user.phone == null || user.phone.length() == 0 || getParentActivity() == null) {
+            if (user == null || getParentActivity() == null) {
+                return false;
+            }
+            if (position == phoneRow) {
+                org.telegram.messenger.supernova.SuperNovaConfig.AnonymousNumberData snAnon =
+                        org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberData(user.id);
+                if (snAnon != null && !TextUtils.isEmpty(snAnon.digits)) {
+                    org.telegram.ui.supernova.SuperNovaAnonymousNumbersActivity.openInfoBottomSheet(
+                            getContext(), user, snAnon, getResourceProvider()
+                    );
+                    return true;
+                }
+            }
+            if (user.phone == null || user.phone.length() == 0) {
                 return false;
             }
 
@@ -11743,7 +11756,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else {
                 String username = UserObject.getPublicUsername(user);
                 boolean hasInfo = userInfo != null && !TextUtils.isEmpty(userInfo.about) || user != null && !TextUtils.isEmpty(username);
-                boolean hasPhone = user != null && (!TextUtils.isEmpty(user.phone) || !TextUtils.isEmpty(vcardPhone));
+                boolean hasPhone = user != null && (!TextUtils.isEmpty(user.phone) || !TextUtils.isEmpty(vcardPhone) || !TextUtils.isEmpty(org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberFormatted(user.id)));
 
                 if (!isBot && userInfo != null && userInfo.unofficial_security_risk) {
                     unofficialSecurityRiskRow = rowCount++;
@@ -14358,7 +14371,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         String text;
                         TLRPC.User user = getMessagesController().getUser(userId);
                         String phoneNumber;
-                        if (user != null && !TextUtils.isEmpty(vcardPhone)) {
+                        String snAnon = user != null ? org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberFormatted(user.id) : "";
+                        boolean isSnAnon = !TextUtils.isEmpty(snAnon);
+                        if (isSnAnon) {
+                            text = snAnon;
+                            phoneNumber = org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberDigits(user.id);
+                        } else if (user != null && !TextUtils.isEmpty(vcardPhone)) {
                             text = PhoneFormat.getInstance().format("+" + vcardPhone);
                             phoneNumber = vcardPhone;
                         } else if (user != null && !TextUtils.isEmpty(user.phone)) {
@@ -14368,7 +14386,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             text = LocaleController.getString(R.string.PhoneHidden);
                             phoneNumber = null;
                         }
-                        isFragmentPhoneNumber = phoneNumber != null && phoneNumber.matches("888\\d{8}");
+                        isFragmentPhoneNumber = isSnAnon || (phoneNumber != null && phoneNumber.matches("888\\d{8}"));
                         detailCell.setTextAndValue(text, LocaleController.getString(isFragmentPhoneNumber ? R.string.AnonymousNumber : R.string.PhoneMobile), false);
                     } else if (position == noteRow) {
                         final TLRPC.UserFull userInfo = getMessagesController().getUserFull(userId);
@@ -14455,12 +14473,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == numberRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String value;
-                        if (user != null && user.phone != null && user.phone.length() != 0) {
+                        String snAnon = user != null ? org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberFormatted(user.id) : "";
+                        if (!TextUtils.isEmpty(snAnon)) {
+                            value = snAnon;
+                        } else if (user != null && user.phone != null && user.phone.length() != 0) {
                             value = PhoneFormat.getInstance().format("+" + user.phone);
                         } else {
                             value = LocaleController.getString(R.string.NumberUnknown);
                         }
-                        detailCell.setTextAndValue(value, LocaleController.getString(R.string.TapToChangePhone), true);
+                        detailCell.setTextAndValue(value, !TextUtils.isEmpty(snAnon) ? LocaleController.getString(R.string.AnonymousNumber) : LocaleController.getString(R.string.TapToChangePhone), true);
                         detailCell.setContentDescriptionValueFirst(false);
                     } else if (position == setUsernameRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
@@ -17193,7 +17214,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             copyButton = getString(R.string.ProfileCopyUsername);
             copiedText = getString(R.string.UsernameCopied);
         } else if (position == phoneRow) {
-            textToCopy = user.phone;
+            String snAnon = user != null ? org.telegram.messenger.supernova.SuperNovaConfig.getActiveAnonymousNumberFormatted(user.id) : "";
+            textToCopy = !TextUtils.isEmpty(snAnon) ? snAnon : (user != null && !TextUtils.isEmpty(user.phone) ? "+" + user.phone : null);
             copiedText = getString(R.string.PhoneCopied);
         } else if (position == birthdayRow) {
             textToCopy = UserInfoActivity.birthdayString(userInfo.birthday);
@@ -17293,6 +17315,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         } else if (position == phoneRow) {
             itemOptions.add(R.drawable.menu_storage_path, getString(R.string.ProfilePhoneEdit), () -> {
                 presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+            });
+            itemOptions.add(R.drawable.msg_secret, "Anonim raqam", () -> {
+                presentFragment(new org.telegram.ui.supernova.SuperNovaAnonymousNumbersActivity());
             });
         } else if (position == birthdayRow) {
             itemOptions.add(R.drawable.msg_edit, getString(R.string.ProfileBirthdayChange), () -> {

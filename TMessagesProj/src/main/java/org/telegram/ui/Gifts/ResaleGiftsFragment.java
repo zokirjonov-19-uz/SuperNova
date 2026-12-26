@@ -1638,17 +1638,14 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
          * page after page, while the catalog asks for the next one to fill the screen.
          */
         public boolean canFilterTon() {
-            final AppGlobalConfig config = MessagesController.getInstance(account).config;
-            return config.walletAvailable.get() && !AppGlobalConfig.RESALE_FILTER_HIDDEN.equals(AppGlobalConfig.resaleFilterMode(config.stargiftsTonResale));
+            return false;
         }
 
         /**
-         * "From Fragment": the legacy Fragment listings, by stargifts_fragment_resale_enabled. Fragment can't send a gift
-         * to someone else, so the item is gone when the catalog is opened from "Send a Gift" to another peer.
+         * "From Fragment": disabled in SuperNova market (SuperStars only).
          */
         public boolean canFilterFragment() {
-            // nor without the built-in wallet: a Fragment lot is paid for from it; nor in the merged search
-            return !for_craft && !forOther && !isMerged() && fragmentListingsEnabled() && MessagesController.getInstance(account).config.walletAvailable.get();
+            return false;
         }
 
         private boolean forOther;
@@ -1671,7 +1668,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
         }
 
         private boolean fragmentListingsEnabled() {
-            return MessagesController.getInstance(account).config.stargiftsFragmentResaleEnabled.get();
+            return false;
         }
 
         private boolean for_craft;
@@ -1688,161 +1685,134 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
         }
         public void load(boolean force) {
             if (loading || !force && endReached) return;
-            if (!for_craft && !offchainOnly && !(starsOnly && canFilterStars()) && !(tonOnly && canFilterTon()) && !(fragmentOnly && canFilterFragment())) {
-                // no source to ask for: appConfig hides them all, maybe while the catalog is open. A request without a
-                // flag would bring the old catalog (Stars + TON), the very lots that are hidden: an empty list, loaded
-                // to its end, instead
-                final boolean changed = !endReached || !gifts.isEmpty() || totalCount != 0;
-                endReached = true;
-                last_offset = null;
-                gifts.clear();
-                totalCount = 0;
-                hiddenOnchainCount = 0;
-                modelAttributesCounter.clear();
-                backdropAttributesCounter.clear();
-                patternAttributesCounter.clear();
-                if (changed && onUpdate != null) {
-                    // as a response would: load() is also called from the list's scroll and from the constructor
-                    AndroidUtilities.runOnUIThread(() -> onUpdate.run(true));
-                }
-                return;
-            }
             loading = true;
             final String offset = last_offset == null ? "" : last_offset;
             final boolean isFirstPage = TextUtils.isEmpty(offset);
-            final TLObject req = isMerged() && !for_craft && !offchainOnly ? buildMergedRequest(offset) : buildRequest(offset);
-            reqId = ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                reqId = -1;
-
-                boolean first = isFirstPage;
-                if (res instanceof TL_stars.resaleStarGifts) {
-                    final TL_stars.resaleStarGifts r = (TL_stars.resaleStarGifts) res;
-                    MessagesController.getInstance(account).putUsers(r.users, false);
-                    MessagesController.getInstance(account).putChats(r.chats, false);
-
-                    if (isFirstPage) {
-                        gifts.clear();
-                        hiddenOnchainCount = 0;
-                    }
-                    for (TL_stars.StarGift starGift : r.gifts) {
-                        if (starGift instanceof TL_stars.TL_starGiftUnique) {
-                            final TL_stars.TL_starGiftUnique gift = (TL_stars.TL_starGiftUnique) starGift;
-                            // without Fragment resale (appConfig) the user never sees Fragment lots, whatever comes
-                            // the color picker and crafting buy through the invoice flow: no on-chain lots there
-                            if (StarGiftSheet.isHiddenOnchainLot(account, gift) || (offchainOnly || for_craft) && OnchainGiftSale.isOnchainLot(gift)) {
-                                hiddenOnchainCount++;
-                                continue;
-                            }
-                            gifts.add(gift);
-                        }
-                    }
-                    totalCount = Math.max(gifts.size(), r.count - hiddenOnchainCount);
-                    endReached = gifts.size() >= totalCount || TextUtils.isEmpty(r.next_offset);
-                    last_offset = r.next_offset;
-                    loading = false;
-                    if (r.attributes != null && !r.attributes.isEmpty()) {
-                        modelAttributes.clear();
-                        backdropAttributes.clear();
-                        patternAttributes.clear();
-
-                        modelAttributes.addAll(findAttributes(r.attributes, TL_stars.starGiftAttributeModel.class));
-                        backdropAttributes.addAll(findAttributes(r.attributes, TL_stars.starGiftAttributeBackdrop.class));
-                        patternAttributes.addAll(findAttributes(r.attributes, TL_stars.starGiftAttributePattern.class));
-                        attributes_hash = r.attributes_hash;
-                    }
-                    // a first page replaces the counters even when empty: an explicitly picked source that is off
-                    // comes with none, and the previous source's counts must not stay
-                    if (!r.counters.isEmpty() || isFirstPage) {
-                        backdropAttributesCounter.clear();
-                        patternAttributesCounter.clear();
-                        modelAttributesCounter.clear();
-                        for (final TL_stars.starGiftAttributeCounter counter : r.counters) {
-                            if (counter.attribute instanceof TL_stars.starGiftAttributeIdBackdrop) {
-                                backdropAttributesCounter.put(counter.attribute.backdrop_id, counter.count);
-                            } else if (counter.attribute instanceof TL_stars.starGiftAttributeIdPattern) {
-                                patternAttributesCounter.put(counter.attribute.document_id, counter.count);
-                            } else if (counter.attribute instanceof TL_stars.starGiftAttributeIdModel) {
-                                modelAttributesCounter.put(counter.attribute.document_id, counter.count);
-                            }
-                        }
-                    }
-
-                    if (onUpdate != null) {
-                        onUpdate.run(first);
-                    }
-                } else {
-                    loading = false;
-                    endReached = true;
-                    if (isFirstPage) {
-                        gifts.clear();
-                        totalCount = 0;
-                    }
-                    if (onUpdate != null && !isFirstPage) {
-                        onUpdate.run(false);
-                    }
+            if (!isFirstPage) {
+                loading = false;
+                endReached = true;
+                if (onUpdate != null) {
+                    AndroidUtilities.runOnUIThread(() -> onUpdate.run(false));
                 }
+                return;
+            }
+            final String sortStr = sorting == Sorting.BY_NUMBER ? "num" : (sorting == Sorting.BY_DATE ? "date" : "price");
+            final ArrayList<Long> queryIds = new ArrayList<>(giftIds);
+            final String activeQuery = query != null ? query.trim().toLowerCase() : null;
+            final int loadToken = ++reqId;
+            org.telegram.messenger.supernova.SuperNovaApiClient.getMarketGifts(queryIds, sortStr, for_craft, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>>() {
+                @Override
+                public void onSuccess(java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift> list) {
+                    if (reqId != loadToken) return;
+                    StarsController.getInstance(account).loadStarGifts();
+                    gifts.clear();
+                    hiddenOnchainCount = 0;
+                    backdropAttributesCounter.clear();
+                    patternAttributesCounter.clear();
+                    modelAttributesCounter.clear();
+                    java.util.HashMap<Long, TL_stars.starGiftAttributeModel> seenModels = new java.util.HashMap<>();
+                    java.util.HashMap<Integer, TL_stars.starGiftAttributeBackdrop> seenBackdrops = new java.util.HashMap<>();
+                    java.util.HashMap<Long, TL_stars.starGiftAttributePattern> seenPatterns = new java.util.HashMap<>();
+                    java.util.HashSet<String> existingSlugs = new java.util.HashSet<>();
 
-                if (isFirstPage) {
-                    final String sortStr = sorting == Sorting.BY_NUMBER ? "num" : (sorting == Sorting.BY_DATE ? "date" : "price");
-                    final ArrayList<Long> queryIds = new ArrayList<>(giftIds);
-                    org.telegram.messenger.supernova.SuperNovaApiClient.getMarketGifts(queryIds, sortStr, for_craft, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>>() {
-                        @Override
-                        public void onSuccess(java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift> list) {
-                            if (list == null || list.isEmpty()) {
-                                if (!(res instanceof TL_stars.resaleStarGifts) && onUpdate != null) {
-                                    onUpdate.run(true);
-                                }
-                                return;
-                            }
-                            StarsController.getInstance(account).loadStarGifts();
-                            java.util.HashSet<String> existingSlugs = new java.util.HashSet<>();
-                            for (int i = 0; i < gifts.size(); i++) {
-                                if (gifts.get(i) != null && gifts.get(i).slug != null) {
-                                    existingSlugs.add(gifts.get(i).slug);
-                                }
-                            }
-                            ArrayList<TL_stars.TL_starGiftUnique> toPrepend = new ArrayList<>();
-                            for (int i = 0; i < list.size(); i++) {
-                                org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift rg = list.get(i);
-                                TL_stars.TL_starGiftUnique u = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildUniqueStarGift(account, rg, 0, null);
-                                if (u == null || existingSlugs.contains(u.slug)) continue;
-                                // Apply active client attribute filters
-                                boolean excluded = false;
+                    if (list != null) {
+                        for (int i = 0; i < list.size(); i++) {
+                            org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift rg = list.get(i);
+                            TL_stars.TL_starGiftUnique u = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildUniqueStarGift(account, rg, 0, null);
+                            if (u == null || existingSlugs.contains(u.slug)) continue;
+
+                            if (!TextUtils.isEmpty(activeQuery)) {
+                                StringBuilder hay = new StringBuilder();
+                                if (u.title != null) hay.append(u.title.toLowerCase()).append(' ');
+                                if (u.slug != null) hay.append(u.slug.toLowerCase()).append(' ');
+                                hay.append(u.num).append(' ');
                                 if (u.attributes != null) {
                                     for (int j = 0; j < u.attributes.size(); j++) {
-                                        TL_stars.StarGiftAttribute attr = u.attributes.get(j);
-                                        if (attr instanceof TL_stars.starGiftAttributeModel && ((TL_stars.starGiftAttributeModel) attr).document != null) {
-                                            if (notSelectedModelAttributes.contains(((TL_stars.starGiftAttributeModel) attr).document.id)) excluded = true;
-                                        } else if (attr instanceof TL_stars.starGiftAttributeBackdrop) {
-                                            if (notSelectedBackdropAttributes.contains(((TL_stars.starGiftAttributeBackdrop) attr).backdrop_id)) excluded = true;
-                                        } else if (attr instanceof TL_stars.starGiftAttributePattern && ((TL_stars.starGiftAttributePattern) attr).document != null) {
-                                            if (notSelectedPatternAttributes.contains(((TL_stars.starGiftAttributePattern) attr).document.id)) excluded = true;
+                                        TL_stars.StarGiftAttribute a = u.attributes.get(j);
+                                        if (a != null && a.name != null) hay.append(a.name.toLowerCase()).append(' ');
+                                    }
+                                }
+                                if (hay.indexOf(activeQuery) < 0) continue;
+                            }
+
+                            TL_stars.starGiftAttributeModel modelAttr = null;
+                            TL_stars.starGiftAttributeBackdrop backdropAttr = null;
+                            TL_stars.starGiftAttributePattern patternAttr = null;
+                            boolean excluded = false;
+                            if (u.attributes != null) {
+                                for (int j = 0; j < u.attributes.size(); j++) {
+                                    TL_stars.StarGiftAttribute attr = u.attributes.get(j);
+                                    if (attr instanceof TL_stars.starGiftAttributeModel) {
+                                        modelAttr = (TL_stars.starGiftAttributeModel) attr;
+                                        if (modelAttr.document != null) {
+                                            seenModels.put(modelAttr.document.id, modelAttr);
+                                            if (notSelectedModelAttributes.contains(modelAttr.document.id)) excluded = true;
+                                        }
+                                    } else if (attr instanceof TL_stars.starGiftAttributeBackdrop) {
+                                        backdropAttr = (TL_stars.starGiftAttributeBackdrop) attr;
+                                        seenBackdrops.put(backdropAttr.backdrop_id, backdropAttr);
+                                        if (notSelectedBackdropAttributes.contains(backdropAttr.backdrop_id)) excluded = true;
+                                    } else if (attr instanceof TL_stars.starGiftAttributePattern) {
+                                        patternAttr = (TL_stars.starGiftAttributePattern) attr;
+                                        if (patternAttr.document != null) {
+                                            seenPatterns.put(patternAttr.document.id, patternAttr);
+                                            if (notSelectedPatternAttributes.contains(patternAttr.document.id)) excluded = true;
                                         }
                                     }
                                 }
-                                if (excluded) continue;
-                                existingSlugs.add(u.slug);
-                                toPrepend.add(u);
                             }
-                            if (!toPrepend.isEmpty()) {
-                                gifts.addAll(0, toPrepend);
-                                totalCount = Math.max(gifts.size(), totalCount + toPrepend.size());
-                                loading = false;
+                            if (modelAttr != null && modelAttr.document != null) {
+                                Integer c = modelAttributesCounter.get(modelAttr.document.id);
+                                modelAttributesCounter.put(modelAttr.document.id, (c == null ? 0 : c) + 1);
                             }
-                            if (onUpdate != null && (!toPrepend.isEmpty() || !(res instanceof TL_stars.resaleStarGifts))) {
-                                onUpdate.run(true);
+                            if (backdropAttr != null) {
+                                Integer c = backdropAttributesCounter.get(backdropAttr.backdrop_id);
+                                backdropAttributesCounter.put(backdropAttr.backdrop_id, (c == null ? 0 : c) + 1);
                             }
+                            if (patternAttr != null && patternAttr.document != null) {
+                                Integer c = patternAttributesCounter.get(patternAttr.document.id);
+                                patternAttributesCounter.put(patternAttr.document.id, (c == null ? 0 : c) + 1);
+                            }
+                            if (excluded) continue;
+                            existingSlugs.add(u.slug);
+                            gifts.add(u);
                         }
+                    }
 
-                        @Override
-                        public void onError(String error) {
-                            if (!(res instanceof TL_stars.resaleStarGifts) && onUpdate != null) {
-                                onUpdate.run(true);
-                            }
-                        }
-                    });
+                    if (!seenModels.isEmpty() || modelAttributes.isEmpty()) {
+                        modelAttributes.clear();
+                        modelAttributes.addAll(seenModels.values());
+                    }
+                    if (!seenBackdrops.isEmpty() || backdropAttributes.isEmpty()) {
+                        backdropAttributes.clear();
+                        backdropAttributes.addAll(seenBackdrops.values());
+                    }
+                    if (!seenPatterns.isEmpty() || patternAttributes.isEmpty()) {
+                        patternAttributes.clear();
+                        patternAttributes.addAll(seenPatterns.values());
+                    }
+
+                    totalCount = gifts.size();
+                    endReached = true;
+                    last_offset = "";
+                    loading = false;
+                    if (onUpdate != null) {
+                        onUpdate.run(true);
+                    }
                 }
-            }));
+
+                @Override
+                public void onError(String error) {
+                    if (reqId != loadToken) return;
+                    gifts.clear();
+                    totalCount = 0;
+                    endReached = true;
+                    loading = false;
+                    if (onUpdate != null) {
+                        onUpdate.run(true);
+                    }
+                }
+            });
         }
 
         private TL_stars.getResaleStarGifts buildRequest(String offset) {
@@ -1928,10 +1898,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
         }
 
         public void cancel() {
-            if (reqId >= 0) {
-                ConnectionsManager.getInstance(account).cancelRequest(reqId, true);
-                reqId = -1;
-            }
+            reqId++;
             loading = false;
         }
 

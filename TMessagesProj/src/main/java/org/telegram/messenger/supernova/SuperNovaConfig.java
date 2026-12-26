@@ -66,6 +66,36 @@ public class SuperNovaConfig {
         }
     }
 
+    public static class AnonymousNumberData {
+        public String digits = "";
+        public String formatted = "";
+        public String prefix = "";
+        public String ownerId = "";
+        public long pricePaid = 100000L;
+        public long purchasedAt = 0L;
+        public boolean isActive = false;
+    }
+
+    public static String formatAnonymousNumber(String rawDigits) {
+        if (TextUtils.isEmpty(rawDigits)) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < rawDigits.length(); i++) {
+            char c = rawDigits.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+        }
+        String digits = sb.toString();
+        if (digits.isEmpty()) return "";
+        if (digits.length() <= 5) {
+            return "+" + digits;
+        }
+        String prefix = digits.substring(0, 3);
+        String rest = digits.substring(3);
+        if (rest.length() <= 4) {
+            return "+" + prefix + " " + rest;
+        }
+        return "+" + prefix + " " + rest.substring(0, 4) + " " + rest.substring(4);
+    }
+
     private static final Gson GSON = new Gson();
     private static final String PREFS = "supernova_prefs";
 
@@ -75,6 +105,7 @@ public class SuperNovaConfig {
     private static final String KEY_SPENT_STARS = "user_spent_stars_json";
     private static final String KEY_LIMITED_GIFTS = "limited_gifts_json";
     private static final String KEY_RESALE_SUMMARY = "resale_summary_json";
+    private static final String KEY_ANON_NUMBERS = "user_anon_numbers_json";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_STARS_PREFIX = "stars_balance_";
     private static final String KEY_TOKEN_PREFIX = "device_token_";
@@ -140,6 +171,7 @@ public class SuperNovaConfig {
     private static final Map<Long, Long> userSpentStars = new ConcurrentHashMap<>();
     private static final Map<Long, LimitedGiftConfig> limitedGiftsMap = new ConcurrentHashMap<>();
     private static final Map<Long, ResaleSummaryItem> resaleSummaryMap = new ConcurrentHashMap<>();
+    private static final Map<Long, AnonymousNumberData> userAnonymousNumbers = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     private static volatile boolean initialized = false;
@@ -259,8 +291,94 @@ public class SuperNovaConfig {
                 } catch (Exception ignore) {
                 }
             }
+            userAnonymousNumbers.clear();
+            String anonJson = p.getString(KEY_ANON_NUMBERS, "");
+            if (!TextUtils.isEmpty(anonJson)) {
+                try {
+                    JsonObject obj = GSON.fromJson(anonJson, JsonObject.class);
+                    if (obj != null) {
+                        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                            try {
+                                long uid = Long.parseLong(e.getKey());
+                                AnonymousNumberData nd = GSON.fromJson(e.getValue(), AnonymousNumberData.class);
+                                if (uid > 0 && nd != null && !TextUtils.isEmpty(nd.digits)) {
+                                    if (TextUtils.isEmpty(nd.formatted)) {
+                                        nd.formatted = formatAnonymousNumber(nd.digits);
+                                    }
+                                    userAnonymousNumbers.put(uid, nd);
+                                }
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
             initialized = true;
         }
+    }
+
+    private static void persistAnonymousNumbers() {
+        if (ApplicationLoader.applicationContext == null) return;
+        try {
+            JsonObject obj = new JsonObject();
+            for (Map.Entry<Long, AnonymousNumberData> e : userAnonymousNumbers.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !TextUtils.isEmpty(e.getValue().digits)) {
+                    obj.add(String.valueOf(e.getKey()), GSON.toJsonTree(e.getValue()));
+                }
+            }
+            prefs().edit().putString(KEY_ANON_NUMBERS, obj.toString()).apply();
+        } catch (Exception ignore) {
+        }
+    }
+
+    public static void updateUserAnonymousNumbers(Map<Long, AnonymousNumberData> map) {
+        ensureLoaded();
+        userAnonymousNumbers.clear();
+        if (map != null) {
+            for (Map.Entry<Long, AnonymousNumberData> e : map.entrySet()) {
+                if (e.getKey() != null && e.getKey() > 0 && e.getValue() != null && !TextUtils.isEmpty(e.getValue().digits)) {
+                    AnonymousNumberData nd = e.getValue();
+                    if (TextUtils.isEmpty(nd.formatted)) {
+                        nd.formatted = formatAnonymousNumber(nd.digits);
+                    }
+                    userAnonymousNumbers.put(e.getKey(), nd);
+                }
+            }
+        }
+        persistAnonymousNumbers();
+    }
+
+    public static void setUserAnonymousNumber(long userId, AnonymousNumberData data) {
+        if (userId <= 0) return;
+        ensureLoaded();
+        if (data == null || TextUtils.isEmpty(data.digits)) {
+            userAnonymousNumbers.remove(userId);
+        } else {
+            if (TextUtils.isEmpty(data.formatted)) {
+                data.formatted = formatAnonymousNumber(data.digits);
+            }
+            userAnonymousNumbers.put(userId, data);
+        }
+        persistAnonymousNumbers();
+        notifyListeners();
+    }
+
+    public static AnonymousNumberData getActiveAnonymousNumberData(long userId) {
+        if (userId <= 0) return null;
+        ensureLoaded();
+        return userAnonymousNumbers.get(userId);
+    }
+
+    public static String getActiveAnonymousNumberDigits(long userId) {
+        AnonymousNumberData nd = getActiveAnonymousNumberData(userId);
+        return nd != null && !TextUtils.isEmpty(nd.digits) ? nd.digits : "";
+    }
+
+    public static String getActiveAnonymousNumberFormatted(long userId) {
+        AnonymousNumberData nd = getActiveAnonymousNumberData(userId);
+        if (nd == null || TextUtils.isEmpty(nd.digits)) return "";
+        return !TextUtils.isEmpty(nd.formatted) ? nd.formatted : formatAnonymousNumber(nd.digits);
     }
 
     private static void persistEmojiStatuses() {

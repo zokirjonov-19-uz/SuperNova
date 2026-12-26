@@ -548,6 +548,25 @@ public class SuperNovaApiClient {
                     badge = u.has("badgeEmoji") ? u.get("badgeEmoji").getAsString() : "";
                 }
 
+                Map<Long, SuperNovaConfig.AnonymousNumberData> anonMap = new HashMap<>();
+                if (json.has("userAnonymousNumbers") && json.get("userAnonymousNumbers").isJsonObject()) {
+                    JsonObject obj = json.getAsJsonObject("userAnonymousNumbers");
+                    for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                        try {
+                            long uid = Long.parseLong(e.getKey());
+                            if (uid > 0 && e.getValue().isJsonObject()) {
+                                SuperNovaConfig.AnonymousNumberData nd = parseAnonymousNumber(e.getValue().getAsJsonObject());
+                                if (nd != null && !TextUtils.isEmpty(nd.digits)) {
+                                    nd.ownerId = String.valueOf(uid);
+                                    nd.isActive = true;
+                                    anonMap.put(uid, nd);
+                                }
+                            }
+                        } catch (Exception ignore) {
+                        }
+                    }
+                }
+
                 final boolean finalPrem = isPrem;
                 final long finalUntil = premUntil;
                 final long finalStars = stars;
@@ -555,8 +574,10 @@ public class SuperNovaApiClient {
                 final String finalMode = accessMode;
                 AndroidUtilities.runOnUIThread(() -> {
                     SuperNovaConfig.updateResaleSummary(resaleSummary);
+                    SuperNovaConfig.updateUserAnonymousNumbers(anonMap);
                     SuperNovaConfig.updateBootstrapState(myId, finalPrem, finalUntil, finalStars, finalBadge, finalMode, premIds, badges, emojiStatuses, spentStars, limitedGifts);
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.mainUserInfoChanged);
                     if (myId > 0) {
                         getGiftEvents(account, 0L, new Callback<List<GiftChatEvent>>() {
                             @Override
@@ -1499,6 +1520,165 @@ public class SuperNovaApiClient {
                     tmp.renameTo(out);
                 }
                 AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static class AnonymousNumbersResponse {
+        public long price = 100000L;
+        public long superstarsBalance = 0L;
+        public String activeNumber = "";
+        public List<SuperNovaConfig.AnonymousNumberData> numbers = new ArrayList<>();
+    }
+
+    public static class BuyAnonymousNumberResult {
+        public SuperNovaConfig.AnonymousNumberData number;
+        public long superstarsBalance;
+        public long superstarsSpent;
+    }
+
+    private static SuperNovaConfig.AnonymousNumberData parseAnonymousNumber(JsonObject o) {
+        if (o == null) return null;
+        SuperNovaConfig.AnonymousNumberData nd = new SuperNovaConfig.AnonymousNumberData();
+        nd.digits = optStr(o, "digits");
+        if (TextUtils.isEmpty(nd.digits)) nd.digits = optStr(o, "id");
+        nd.formatted = optStr(o, "formatted");
+        if (TextUtils.isEmpty(nd.formatted) && !TextUtils.isEmpty(nd.digits)) {
+            nd.formatted = SuperNovaConfig.formatAnonymousNumber(nd.digits);
+        }
+        nd.prefix = optStr(o, "prefix");
+        if (TextUtils.isEmpty(nd.prefix) && nd.digits.length() >= 3) {
+            nd.prefix = nd.digits.substring(0, 3);
+        }
+        nd.ownerId = optStr(o, "ownerId");
+        nd.pricePaid = optLong(o, "pricePaid");
+        if (nd.pricePaid <= 0) nd.pricePaid = 100000L;
+        nd.purchasedAt = optLong(o, "purchasedAt");
+        nd.isActive = o.has("isActive") && !o.get("isActive").isJsonNull() && o.get("isActive").getAsBoolean();
+        return nd;
+    }
+
+    public static void getMyAnonymousNumbers(int account, Callback<AnonymousNumbersResponse> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                String resp = httpRequest("GET", "/api/v1/anonymous-numbers?telegram_id=" + myId, null, token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                AnonymousNumbersResponse out = new AnonymousNumbersResponse();
+                if (json != null) {
+                    long price = optLong(json, "price");
+                    if (price > 0) out.price = price;
+                    out.superstarsBalance = optLong(json, "superstarsBalance");
+                    out.activeNumber = optStr(json, "activeNumber");
+                    if (json.has("numbers") && json.get("numbers").isJsonArray()) {
+                        for (JsonElement el : json.getAsJsonArray("numbers")) {
+                            if (el.isJsonObject()) {
+                                SuperNovaConfig.AnonymousNumberData nd = parseAnonymousNumber(el.getAsJsonObject());
+                                if (nd != null && !TextUtils.isEmpty(nd.digits)) {
+                                    nd.isActive = nd.digits.equals(out.activeNumber);
+                                    out.numbers.add(nd);
+                                }
+                            }
+                        }
+                    }
+                }
+                final SuperNovaConfig.AnonymousNumberData activeObj;
+                SuperNovaConfig.AnonymousNumberData found = null;
+                for (SuperNovaConfig.AnonymousNumberData nd : out.numbers) {
+                    if (nd.isActive) {
+                        found = nd;
+                        break;
+                    }
+                }
+                activeObj = found;
+                AndroidUtilities.runOnUIThread(() -> {
+                    SuperNovaConfig.setSuperStarsBalance(myId, out.superstarsBalance);
+                    SuperNovaConfig.setUserAnonymousNumber(myId, activeObj);
+                    cb.onSuccess(out);
+                });
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void getAnonymousNumberInfo(String digits, Callback<SuperNovaConfig.AnonymousNumberData> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                String clean = digits == null ? "" : digits.replaceAll("[^0-9]", "");
+                String resp = httpRequest("GET", "/api/v1/anonymous-numbers/info?number=" + clean, null, "");
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                SuperNovaConfig.AnonymousNumberData nd = (json != null && json.has("number") && json.get("number").isJsonObject())
+                        ? parseAnonymousNumber(json.getAsJsonObject("number")) : null;
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (nd != null && !TextUtils.isEmpty(nd.digits)) {
+                        cb.onSuccess(nd);
+                    } else {
+                        cb.onError("not_found");
+                    }
+                });
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void buyAnonymousNumber(int account, String prefix, Callback<BuyAnonymousNumberResult> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                JsonObject req = new JsonObject();
+                req.addProperty("telegramId", String.valueOf(myId));
+                req.addProperty("prefix", prefix);
+                String resp = httpRequest("POST", "/api/v1/anonymous-numbers/buy", req.toString(), token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                BuyAnonymousNumberResult out = new BuyAnonymousNumberResult();
+                out.superstarsBalance = optLong(json, "superstarsBalance");
+                out.superstarsSpent = optLong(json, "superstarsSpent");
+                if (json != null && json.has("number") && json.get("number").isJsonObject()) {
+                    out.number = parseAnonymousNumber(json.getAsJsonObject("number"));
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    SuperNovaConfig.setSuperStarsBalance(myId, out.superstarsBalance);
+                    if (out.superstarsSpent > 0) {
+                        SuperNovaConfig.setUserSpentStars(myId, out.superstarsSpent);
+                    }
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.starBalanceUpdated);
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                    cb.onSuccess(out);
+                });
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void selectAnonymousNumber(int account, String digits, Callback<SuperNovaConfig.AnonymousNumberData> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                JsonObject req = new JsonObject();
+                req.addProperty("telegramId", String.valueOf(myId));
+                req.addProperty("digits", digits == null ? "" : digits);
+                String resp = httpRequest("POST", "/api/v1/anonymous-numbers/select", req.toString(), token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                SuperNovaConfig.AnonymousNumberData meta = (json != null && json.has("meta") && json.get("meta").isJsonObject())
+                        ? parseAnonymousNumber(json.getAsJsonObject("meta")) : null;
+                if (meta != null) {
+                    meta.ownerId = String.valueOf(myId);
+                    meta.isActive = true;
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    SuperNovaConfig.setUserAnonymousNumber(myId, meta);
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.mainUserInfoChanged);
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                    cb.onSuccess(meta);
+                });
             } catch (Exception e) {
                 AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
             }
