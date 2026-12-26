@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SuperNovaDatabase extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "supernova_local_vault.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
     private static final Gson GSON = new Gson();
 
     private static volatile SuperNovaDatabase instance;
@@ -45,7 +45,31 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
     private static final Map<String, List<CustomEmojiItem>> customEmojiByMsgCache = new ConcurrentHashMap<>();
     private static final Map<String, List<CustomEmojiBucket>> customEmojiByHashCache = new ConcurrentHashMap<>();
     private static final Map<Long, List<SuperNovaApiClient.ReceivedGift>> profileGiftsCache = new ConcurrentHashMap<>();
+    private static final Map<String, SyncedGiftEventRecord> syncedGiftEventByIdCache = new ConcurrentHashMap<>();
+    private static final Map<String, SyncedGiftEventRecord> syncedGiftEventByMsgCache = new ConcurrentHashMap<>();
     private static volatile boolean cacheLoaded = false;
+
+    public static class SyncedGiftEventRecord {
+        public String eventId = "";
+        public long dialogId;
+        public int msgId;
+        public String status = "";
+        public String offerId = "";
+        public String userGiftId = "";
+        public String userGiftJson = "";
+
+        public SyncedGiftEventRecord() {}
+
+        public SyncedGiftEventRecord(String eventId, long dialogId, int msgId, String status, String offerId, String userGiftId, String userGiftJson) {
+            this.eventId = eventId != null ? eventId : "";
+            this.dialogId = dialogId;
+            this.msgId = msgId;
+            this.status = status != null ? status : "";
+            this.offerId = offerId != null ? offerId : "";
+            this.userGiftId = userGiftId != null ? userGiftId : "";
+            this.userGiftJson = userGiftJson != null ? userGiftJson : "";
+        }
+    }
 
     public static class CustomEmojiItem {
         public long documentId;
@@ -152,6 +176,15 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
                 "CREATE TABLE IF NOT EXISTS profile_gifts (" +
                         "owner_id INTEGER PRIMARY KEY, gifts_json TEXT, updated_at INTEGER)"
         );
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS synced_gift_events (" +
+                        "account INTEGER, event_id TEXT, dialog_id INTEGER, msg_id INTEGER, " +
+                        "status TEXT, offer_id TEXT, user_gift_id TEXT, user_gift_json TEXT, " +
+                        "PRIMARY KEY(account, event_id))"
+        );
+        db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_sge_msg ON synced_gift_events(account, dialog_id, msg_id)"
+        );
     }
 
     @Override
@@ -200,9 +233,68 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
                         }
                     }
                 }
+                try (Cursor c = db.rawQuery("SELECT account, event_id, dialog_id, msg_id, status, offer_id, user_gift_id, user_gift_json FROM synced_gift_events", null)) {
+                    while (c.moveToNext()) {
+                        int acc = c.getInt(0);
+                        SyncedGiftEventRecord rec = new SyncedGiftEventRecord(
+                                c.getString(1),
+                                c.getLong(2),
+                                c.getInt(3),
+                                c.getString(4),
+                                c.getString(5),
+                                c.getString(6),
+                                c.getString(7)
+                        );
+                        if (!TextUtils.isEmpty(rec.eventId)) {
+                            syncedGiftEventByIdCache.put(acc + ":" + rec.eventId, rec);
+                            if (rec.msgId != 0) {
+                                syncedGiftEventByMsgCache.put(key(acc, rec.dialogId, rec.msgId), rec);
+                            }
+                        }
+                    }
+                }
                 cacheLoaded = true;
             } catch (Exception e) {
                 FileLog.e("SuperNovaDB preload failed", e);
+            }
+        });
+    }
+
+    public SyncedGiftEventRecord getSyncedGiftEvent(int account, String eventId) {
+        if (TextUtils.isEmpty(eventId)) return null;
+        return syncedGiftEventByIdCache.get(account + ":" + eventId);
+    }
+
+    public SyncedGiftEventRecord getSyncedGiftEventByMsgId(int account, long dialogId, int msgId) {
+        if (msgId == 0) return null;
+        return syncedGiftEventByMsgCache.get(key(account, dialogId, msgId));
+    }
+
+    public String getOfferIdByMsgId(int account, long dialogId, int msgId) {
+        SyncedGiftEventRecord rec = getSyncedGiftEventByMsgId(account, dialogId, msgId);
+        return rec != null ? rec.offerId : "";
+    }
+
+    public void saveSyncedGiftEvent(int account, SyncedGiftEventRecord rec) {
+        if (rec == null || TextUtils.isEmpty(rec.eventId)) return;
+        syncedGiftEventByIdCache.put(account + ":" + rec.eventId, rec);
+        if (rec.msgId != 0) {
+            syncedGiftEventByMsgCache.put(key(account, rec.dialogId, rec.msgId), rec);
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put("account", account);
+                cv.put("event_id", rec.eventId);
+                cv.put("dialog_id", rec.dialogId);
+                cv.put("msg_id", rec.msgId);
+                cv.put("status", rec.status == null ? "" : rec.status);
+                cv.put("offer_id", rec.offerId == null ? "" : rec.offerId);
+                cv.put("user_gift_id", rec.userGiftId == null ? "" : rec.userGiftId);
+                cv.put("user_gift_json", rec.userGiftJson == null ? "" : rec.userGiftJson);
+                getWritableDatabase().insertWithOnConflict("synced_gift_events", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            } catch (Exception e) {
+                FileLog.e("SuperNovaDB saveSyncedGiftEvent failed", e);
             }
         });
     }

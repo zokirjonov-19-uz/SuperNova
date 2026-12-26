@@ -146,7 +146,8 @@ public class GiftOfferSheet extends BottomSheet {
         fixNavigationBarKey(Theme.key_windowBackgroundGray);
         behindKeyboardColorKey = Theme.key_windowBackgroundGray; // the strip under the sheet (keyboard, navigation bar)
 
-        boolean allowTON = StarsController.getTonInstance(currentAccount).canUseTon();
+        boolean isSuperNova = org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(giftUnique != null ? giftUnique.slug : null);
+        boolean allowTON = !isSuperNova && StarsController.getTonInstance(currentAccount).canUseTon();
 
         if (dialogId > 0) {
             final TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
@@ -639,6 +640,57 @@ public class GiftOfferSheet extends BottomSheet {
                 final Browser.Progress progress = di.makeButtonLoading(AlertDialog.BUTTON_POSITIVE);
                 progress.init();
 
+                if (org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(giftUnique != null ? giftUnique.slug : null)) {
+                    final long myUid = org.telegram.messenger.UserConfig.getInstance(currentAccount).getClientUserId();
+                    final long priceStars = Math.max(25L, inputAmount.convertTo(AmountUtils.Currency.STARS).asDecimal());
+                    final long curBal = org.telegram.messenger.supernova.SuperNovaConfig.getSuperStarsBalance(myUid);
+                    if (curBal < priceStars) {
+                        progress.end();
+                        BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                        if (lastFragment != null) {
+                            BulletinFactory.of(lastFragment)
+                                    .createSimpleBulletin(R.raw.error, "SuperStars yetarli emas! Balans: " + curBal + " ⭐, kerak: " + priceStars + " ⭐")
+                                    .ignoreDetach()
+                                    .show();
+                        }
+                        return;
+                    }
+                    org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getMetadataBySlug(giftUnique.slug);
+                    String docId = meta != null ? meta.id : "";
+                    org.telegram.messenger.supernova.SuperNovaApiClient.createGiftOffer(currentAccount, dialogId, docId, giftUnique.slug, priceStars, selectedDuration, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent>() {
+                        @Override
+                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent ev) {
+                            if (ev != null) {
+                                StarsController.getInstance(currentAccount).applyGiftChatEvents(java.util.Collections.singletonList(ev), 0);
+                            }
+                            if (closeParentSheet != null) closeParentSheet.run();
+                            progress.end();
+                            di.dismiss();
+                            dismiss();
+                            BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                            if (lastFragment != null) {
+                                BulletinFactory.of(lastFragment)
+                                        .createSimpleBulletin(R.raw.forward, getString(R.string.GiftOfferSentTitle), AndroidUtilities.replaceTags(formatString(R.string.GiftOfferSentText, giftName, DialogObject.getShortName(dialogId))))
+                                        .ignoreDetach()
+                                        .show();
+                            }
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            progress.end();
+                            BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                            if (lastFragment != null) {
+                                BulletinFactory.of(lastFragment)
+                                        .createSimpleBulletin(R.raw.error, "Taklif yuborishda xatolik: " + error)
+                                        .ignoreDetach()
+                                        .show();
+                            }
+                        }
+                    });
+                    return;
+                }
+
                 TL_payments.TL_sendStarGiftOffer req = new TL_payments.TL_sendStarGiftOffer();
                 req.price = inputAmount.toTl();
                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -766,6 +818,58 @@ public class GiftOfferSheet extends BottomSheet {
                 .setPositiveButton(replaceStars(isTon, formatString(R.string.GiftOfferSellFor, amountMinusFeeFmt)), (di, w) -> {
                     final Browser.Progress progress = di.makeButtonLoading(AlertDialog.BUTTON_POSITIVE);
                     progress.init();
+
+                    if (gift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(gift.slug)) {
+                        String offerId = org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getOfferIdByMsgId(currentAccount, dialogId, msgId);
+                        if (TextUtils.isEmpty(offerId)) {
+                            progress.end();
+                            di.dismiss();
+                            if (fragment != null) {
+                                BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Taklif topilmadi").show();
+                            }
+                            return;
+                        }
+                        org.telegram.messenger.supernova.SuperNovaApiClient.resolveGiftOffer(currentAccount, offerId, false, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.OfferResolveResult>() {
+                            @Override
+                            public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.OfferResolveResult res) {
+                                long myUid = org.telegram.messenger.UserConfig.getInstance(currentAccount).getClientUserId();
+                                java.util.ArrayList<org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent> evs = new java.util.ArrayList<>();
+                                if (res != null && res.updatedEvent != null) evs.add(res.updatedEvent);
+                                if (res != null && res.secondaryEvent != null) evs.add(res.secondaryEvent);
+                                if (!evs.isEmpty()) {
+                                    StarsController.getInstance(currentAccount).applyGiftChatEvents(evs, 0);
+                                }
+                                if (res != null && res.gift != null) {
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().removeProfileGift(myUid, res.gift.id);
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(dialogId, res.gift);
+                                    org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(res.gift);
+                                }
+                                StarsController sc = StarsController.getInstance(currentAccount);
+                                if (res != null && res.hasBalance) {
+                                    sc.updateBalance(TL_stars.StarsAmount.ofStars(res.superstarsBalance));
+                                }
+                                sc.invalidateProfileGifts(myUid);
+                                sc.invalidateProfileGifts(0);
+                                sc.invalidateProfileGifts(dialogId);
+                                sc.invalidateTransactions(true);
+                                if (fragment instanceof ChatActivity) {
+                                    ((ChatActivity) fragment).startFireworks();
+                                }
+                                progress.end();
+                                di.dismiss();
+                            }
+
+                            @Override
+                            public void onError(String error) {
+                                progress.end();
+                                di.dismiss();
+                                if (fragment != null) {
+                                    BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Taklifni qabul qilishda xatolik: " + error).show();
+                                }
+                            }
+                        });
+                        return;
+                    }
 
                     TL_payments.TL_resolveStarGiftOffer req = new TL_payments.TL_resolveStarGiftOffer();
                     req.offer_msg_id = msgId;

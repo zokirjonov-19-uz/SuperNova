@@ -694,7 +694,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
                 return;
             if (list.hasFilters() && list.gifts.size() <= 0 && list.endReached && !list.loading)
                 return;
-            final int spanCount = Math.max(1, list == null || list.totalCount == 0 ? 3 : Math.min(3, list.totalCount));
+            final int spanCount = 3;
             if (list != null) {
                 int spanCountLeft = 3;
                 for (TL_stars.SavedStarGift userGift : list.gifts) {

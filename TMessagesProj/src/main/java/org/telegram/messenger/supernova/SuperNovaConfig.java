@@ -42,6 +42,12 @@ public class SuperNovaConfig {
         public boolean isActive = true;
     }
 
+    public static class ResaleSummaryItem {
+        public long tgGiftId;
+        public int count;
+        public long minStars;
+    }
+
     public static class EmojiStatusData {
         public long documentId;
         public long collectibleId;
@@ -68,6 +74,7 @@ public class SuperNovaConfig {
     private static final String KEY_EMOJI_STATUSES = "user_emoji_statuses_json";
     private static final String KEY_SPENT_STARS = "user_spent_stars_json";
     private static final String KEY_LIMITED_GIFTS = "limited_gifts_json";
+    private static final String KEY_RESALE_SUMMARY = "resale_summary_json";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_STARS_PREFIX = "stars_balance_";
     private static final String KEY_TOKEN_PREFIX = "device_token_";
@@ -132,6 +139,7 @@ public class SuperNovaConfig {
     private static final Map<Long, EmojiStatusData> userEmojiStatuses = new ConcurrentHashMap<>();
     private static final Map<Long, Long> userSpentStars = new ConcurrentHashMap<>();
     private static final Map<Long, LimitedGiftConfig> limitedGiftsMap = new ConcurrentHashMap<>();
+    private static final Map<Long, ResaleSummaryItem> resaleSummaryMap = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     private static volatile boolean initialized = false;
@@ -232,6 +240,25 @@ public class SuperNovaConfig {
                 } catch (Exception ignore) {
                 }
             }
+            resaleSummaryMap.clear();
+            String resaleJson = p.getString(KEY_RESALE_SUMMARY, "");
+            if (!TextUtils.isEmpty(resaleJson)) {
+                try {
+                    JsonObject obj = GSON.fromJson(resaleJson, JsonObject.class);
+                    if (obj != null) {
+                        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                            try {
+                                ResaleSummaryItem ri = GSON.fromJson(e.getValue(), ResaleSummaryItem.class);
+                                if (ri != null && ri.tgGiftId != 0 && ri.count > 0) {
+                                    resaleSummaryMap.put(ri.tgGiftId, ri);
+                                }
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
             initialized = true;
         }
     }
@@ -278,6 +305,45 @@ public class SuperNovaConfig {
         }
     }
 
+    private static void persistResaleSummary() {
+        if (ApplicationLoader.applicationContext == null) return;
+        try {
+            JsonObject obj = new JsonObject();
+            for (Map.Entry<Long, ResaleSummaryItem> e : resaleSummaryMap.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue().count > 0) {
+                    obj.add(String.valueOf(e.getKey()), GSON.toJsonTree(e.getValue()));
+                }
+            }
+            prefs().edit().putString(KEY_RESALE_SUMMARY, obj.toString()).apply();
+        } catch (Exception ignore) {
+        }
+    }
+
+    public static void updateResaleSummary(java.util.List<ResaleSummaryItem> items) {
+        ensureLoaded();
+        resaleSummaryMap.clear();
+        if (items != null) {
+            for (ResaleSummaryItem it : items) {
+                if (it != null && it.tgGiftId != 0 && it.count > 0) {
+                    resaleSummaryMap.put(it.tgGiftId, it);
+                }
+            }
+        }
+        persistResaleSummary();
+    }
+
+    public static int getResaleCount(long tgGiftId) {
+        ensureLoaded();
+        ResaleSummaryItem it = resaleSummaryMap.get(tgGiftId);
+        return it != null ? Math.max(0, it.count) : 0;
+    }
+
+    public static long getResaleMinStars(long tgGiftId) {
+        ensureLoaded();
+        ResaleSummaryItem it = resaleSummaryMap.get(tgGiftId);
+        return it != null ? Math.max(0L, it.minStars) : 0L;
+    }
+
     public static java.util.List<LimitedGiftConfig> getLimitedGifts() {
         ensureLoaded();
         return new java.util.ArrayList<>(limitedGiftsMap.values());
@@ -314,27 +380,34 @@ public class SuperNovaConfig {
         return v != null ? v : 0L;
     }
 
+    public static void setUserSpentStars(long userId, long totalSpent) {
+        if (userId <= 0) return;
+        ensureLoaded();
+        long clamped = Math.max(0L, totalSpent);
+        userSpentStars.put(userId, clamped);
+        persistSpentStars();
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    UserConfig uc = UserConfig.getInstance(a);
+                    if (uc == null || !uc.isClientActivated()) continue;
+                    TLRPC.UserFull uf = MessagesController.getInstance(a).getUserFull(userId);
+                    if (uf != null) {
+                        applyUserFullVisuals(uf);
+                        NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.userInfoDidLoad, userId, uf);
+                    }
+                }
+            } catch (Exception ignore) {
+            }
+        });
+    }
+
     public static void recordUserSpentStars(long userId, long totalSpent) {
         if (userId <= 0 || totalSpent <= 0) return;
         ensureLoaded();
         long prev = getUserSpentStars(userId);
         if (totalSpent > prev) {
-            userSpentStars.put(userId, totalSpent);
-            persistSpentStars();
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        UserConfig uc = UserConfig.getInstance(a);
-                        if (uc == null || !uc.isClientActivated()) continue;
-                        TLRPC.UserFull uf = MessagesController.getInstance(a).getUserFull(userId);
-                        if (uf != null) {
-                            applyUserFullVisuals(uf);
-                            NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.userInfoDidLoad, userId, uf);
-                        }
-                    }
-                } catch (Exception ignore) {
-                }
-            });
+            setUserSpentStars(userId, totalSpent);
         }
     }
 

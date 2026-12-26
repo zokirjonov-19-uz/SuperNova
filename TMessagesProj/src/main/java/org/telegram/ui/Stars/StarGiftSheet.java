@@ -1013,6 +1013,63 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 giftsToCraft.detach();
                 giftsToCraft = null;
             }
+            if (gifts != null && !gifts.isEmpty() && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(gifts.get(0).slug)) {
+                final long myUid = UserConfig.getInstance(currentAccount).getClientUserId();
+                final java.util.ArrayList<String> inputDocIds = new java.util.ArrayList<>();
+                for (int i = 0; i < gifts.size(); i++) {
+                    TL_stars.StarGift g = gifts.get(i);
+                    org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getMetadataBySlug(g != null ? g.slug : null);
+                    if (meta == null || TextUtils.isEmpty(meta.id)) {
+                        if (onError != null) onError.run();
+                        getBulletinFactory().createSimpleBulletin(R.raw.error, "Craft uchun hadya ma'lumoti topilmadi").show();
+                        return;
+                    }
+                    inputDocIds.add(meta.id);
+                }
+                final long baseGiftId = gifts.get(0).gift_id;
+                org.telegram.messenger.supernova.SuperNovaGiftsBridge.ensureAttributesAndRun(currentAccount, baseGiftId, attrs -> {
+                    com.google.gson.JsonObject craftedAttrs = org.telegram.messenger.supernova.SuperNovaGiftsBridge.rollCraftedAttributes(attrs, gifts);
+                    org.telegram.messenger.supernova.SuperNovaApiClient.craftNativeGifts(currentAccount, inputDocIds, craftedAttrs, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.CraftResult>() {
+                        @Override
+                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.CraftResult res) {
+                            if (res != null && res.burnedIds != null) {
+                                for (int i = 0; i < res.burnedIds.size(); i++) {
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().removeProfileGift(myUid, res.burnedIds.get(i));
+                                }
+                            }
+                            if (res != null && res.success && res.gift != null) {
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(myUid, res.gift);
+                                org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(res.gift);
+                                final TL_stars.SavedStarGift craftedSaved = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, myUid);
+                                if (craftedSaved != null && craftedSaved.gift != null) {
+                                    whenDone.run(craftedSaved.gift, () -> {
+                                        nextButtonCrafting = true;
+                                        StarsController.GiftsList profileGifts = StarsController.getInstance(currentAccount).getProfileGiftsList(myUid, false);
+                                        set(craftedSaved, profileGifts);
+                                        switchPage(PAGE_INFO, true);
+                                        if (fireworksOverlay != null) {
+                                            fireworksOverlay.start(true);
+                                        }
+                                        StarsController.getInstance(currentAccount).invalidateProfileGifts(myUid);
+                                        StarsController.getInstance(currentAccount).invalidateProfileGifts(0);
+                                    });
+                                    return;
+                                }
+                            }
+                            whenDone.run(null, null);
+                            StarsController.getInstance(currentAccount).invalidateProfileGifts(myUid);
+                            StarsController.getInstance(currentAccount).invalidateProfileGifts(0);
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            if (onError != null) onError.run();
+                            getBulletinFactory().createSimpleBulletin(R.raw.error, "Craft xatoligi: " + error).show();
+                        }
+                    });
+                });
+                return;
+            }
 //            if (true) {
 //                AndroidUtilities.runOnUIThread(() -> {
 //                    whenDone.run(null, null);
@@ -1503,6 +1560,41 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     public void onUpdatePriceClick(View btn) {
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
         if (gift == null) return;
+        if (isSuperNovaTarget()) {
+            final org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = resolveSuperNovaMeta();
+            if (meta == null || TextUtils.isEmpty(meta.id)) {
+                getBulletinFactory().createSimpleBulletin(R.raw.error, "Hadya ma'lumoti topilmadi").show();
+                return;
+            }
+            StarsIntroActivity.showGiftResellPriceSheet(getContext(), currentAccount, gift, null, (price, done) -> {
+                final long starsPrice = Math.max(1L, price.convertTo(AmountUtils.Currency.STARS).asDecimal());
+                org.telegram.messenger.supernova.SuperNovaApiClient.resellNativeGift(currentAccount, meta.id, starsPrice, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>() {
+                    @Override
+                    public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift updated) {
+                        if (updated != null) {
+                            org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(updated);
+                            org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(UserConfig.getInstance(currentAccount).getClientUserId(), updated);
+                        }
+                        gift.flags |= TLObject.FLAG_4;
+                        gift.resale_ton_only = false;
+                        gift.resell_amount = new ArrayList<>();
+                        gift.resell_amount.add(TL_stars.StarsAmount.ofStars(starsPrice));
+                        topView.setResellPrice(AmountUtils.Amount.fromDecimal(starsPrice, AmountUtils.Currency.STARS));
+                        org.telegram.messenger.supernova.SuperNovaApiClient.forceSyncBootstrap(currentAccount);
+                        StarsController.getInstance(currentAccount).invalidateProfileGifts(dialogId);
+                        if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
+                        if (done != null) done.run();
+                    }
+
+                    @Override
+                    public void onError(String error) {
+                        getBulletinFactory().createSimpleBulletin(R.raw.error, "Narxni yangilashda xatolik: " + error).show();
+                        if (done != null) done.run();
+                    }
+                });
+            }, resourcesProvider);
+            return;
+        }
         if (OnchainGiftSale.usesOnchainMarket(gift)) {
             // onchain_sale: the on-chain methods only, never updateStarGiftPrice
             if (canSellOnchain()) {
@@ -1548,6 +1640,84 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     public void onResellPressed(View btn) {
         final TL_stars.TL_starGiftUnique onchainGift = getUniqueGift();
+        if (isSuperNovaTarget()) {
+            final TL_stars.TL_starGiftUnique gift = onchainGift;
+            if (gift == null) return;
+            final org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = resolveSuperNovaMeta();
+            if (meta == null || TextUtils.isEmpty(meta.id)) {
+                getBulletinFactory().createSimpleBulletin(R.raw.error, "Hadya ma'lumoti topilmadi").show();
+                return;
+            }
+            if (gift.resell_amount != null && !gift.resell_amount.isEmpty()) {
+                new AlertDialog.Builder(getContext(), resourcesProvider)
+                    .setTitle(formatString(R.string.Gift2UnlistTitle, getGiftName()))
+                    .setMessage(getString(R.string.Gift2UnlistText))
+                    .setPositiveButton(getString(R.string.Gift2ActionUnlist), (d, w) -> {
+                        final Browser.Progress progress = d.makeButtonLoading(AlertDialog.BUTTON_POSITIVE);
+                        progress.init();
+                        org.telegram.messenger.supernova.SuperNovaApiClient.resellNativeGift(currentAccount, meta.id, 0L, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>() {
+                            @Override
+                            public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift updated) {
+                                progress.end();
+                                if (updated != null) {
+                                    org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(updated);
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(UserConfig.getInstance(currentAccount).getClientUserId(), updated);
+                                }
+                                gift.flags &= ~TLObject.FLAG_4;
+                                gift.resale_ton_only = false;
+                                gift.resell_amount = null;
+                                topView.setResellPrice(AmountUtils.Amount.fromNano(0, AmountUtils.Currency.STARS));
+                                org.telegram.messenger.supernova.SuperNovaApiClient.forceSyncBootstrap(currentAccount);
+                                StarsController.getInstance(currentAccount).invalidateProfileGifts(dialogId);
+                                if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
+                                getBulletinFactory()
+                                    .createSimpleBulletin(R.raw.contact_check, LocaleController.formatString(R.string.Gift2ResaleDisable, getGiftName()))
+                                    .show();
+                            }
+
+                            @Override
+                            public void onError(String error) {
+                                progress.end();
+                                getBulletinFactory().createSimpleBulletin(R.raw.error, "Sotuvdan olishda xatolik: " + error).show();
+                            }
+                        });
+                    })
+                    .setNegativeButton(getString(R.string.Cancel), null)
+                    .show();
+            } else {
+                StarsIntroActivity.showGiftResellPriceSheet(getContext(), currentAccount, gift, null, (price, done) -> {
+                    final long starsPrice = Math.max(1L, price.convertTo(AmountUtils.Currency.STARS).asDecimal());
+                    org.telegram.messenger.supernova.SuperNovaApiClient.resellNativeGift(currentAccount, meta.id, starsPrice, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>() {
+                        @Override
+                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift updated) {
+                            if (updated != null) {
+                                org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(updated);
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(UserConfig.getInstance(currentAccount).getClientUserId(), updated);
+                            }
+                            gift.flags |= TLObject.FLAG_4;
+                            gift.resale_ton_only = false;
+                            gift.resell_amount = new ArrayList<>();
+                            gift.resell_amount.add(TL_stars.StarsAmount.ofStars(starsPrice));
+                            topView.setResellPrice(AmountUtils.Amount.fromDecimal(starsPrice, AmountUtils.Currency.STARS));
+                            org.telegram.messenger.supernova.SuperNovaApiClient.forceSyncBootstrap(currentAccount);
+                            StarsController.getInstance(currentAccount).invalidateProfileGifts(dialogId);
+                            if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
+                            if (done != null) done.run();
+                            getBulletinFactory()
+                                .createSimpleBulletin(R.raw.contact_check, LocaleController.formatString(R.string.Gift2ResaleEnable, getGiftName()))
+                                .show();
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            getBulletinFactory().createSimpleBulletin(R.raw.error, "Marketga qo'yishda xatolik: " + error).show();
+                            if (done != null) done.run();
+                        }
+                    });
+                }, resourcesProvider);
+            }
+            return;
+        }
         if (OnchainGiftSale.usesOnchainMarket(onchainGift)) {
             // onchain_sale (layer 234): listed and unlisted with the on-chain methods only, minted or not, never with
             // updateStarGiftPrice; with on-chain listing off a new sale isn't possible
@@ -4470,6 +4640,18 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     open.run(knownGiftId, knownTitle);
                     return;
                 }
+                if (collection != null && collection.startsWith("SuperNova-")) {
+                    try {
+                        String rest = collection.substring("SuperNova-".length());
+                        int dash = rest.indexOf('-');
+                        long parsedId = Long.parseLong(dash > 0 ? rest.substring(0, dash) : rest);
+                        if (parsedId != 0) {
+                            open.run(parsedId, knownTitle);
+                            return;
+                        }
+                    } catch (Exception ignore) {
+                    }
+                }
                 final TL_stars.getUniqueStarGift req = new TL_stars.getUniqueStarGift();
                 req.slug = collection + "-1";
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -5592,6 +5774,14 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         return null;
     }
 
+    private boolean isSuperNovaTarget() {
+        return org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift, messageObject, getUniqueGift(), slug);
+    }
+
+    private org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift resolveSuperNovaMeta() {
+        return org.telegram.messenger.supernova.SuperNovaGiftsBridge.resolveMetadata(currentAccount, savedStarGift, messageObject, getUniqueGift(), slug);
+    }
+
     public boolean showCraft() {
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
         if (gift == null || gift.crafted) return false;
@@ -5605,6 +5795,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             }
         } else if (savedStarGift != null && savedStarGift.gift instanceof TL_stars.TL_starGiftUnique) {
             return savedStarGift.can_craft_at > 0;
+        } else if (slugStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(slugStarGift.slug)) {
+            return (slugStarGift.resell_amount == null || slugStarGift.resell_amount.isEmpty()) && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isCraftableGift(slugStarGift.gift_id);
         } else {
             return false;
         }
@@ -5626,6 +5818,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             }
         } else if (savedStarGift != null && savedStarGift.gift instanceof TL_stars.TL_starGiftUnique) {
             can_craft_at = savedStarGift.can_craft_at;
+        } else if (slugStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(slugStarGift.slug)) {
+            return (slugStarGift.resell_amount == null || slugStarGift.resell_amount.isEmpty()) && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isCraftableGift(slugStarGift.gift_id);
         } else {
             return false;
         }
@@ -6113,6 +6307,20 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private boolean canSomeoneConvert() {
+        if (isSuperNovaTarget()) {
+            final int maxPeriod = 7 * 86400;
+            final int now = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
+                final TLRPC.TL_messageActionStarGift action = (TLRPC.TL_messageActionStarGift) messageObject.messageOwner.action;
+                return !action.converted && !action.upgraded && action.convert_stars > 0 && (maxPeriod - (now - messageObject.messageOwner.date)) > 0;
+            } else if (savedStarGift != null) {
+                return savedStarGift.gift != null && !(savedStarGift.gift instanceof TL_stars.TL_starGiftUnique)
+                        && isMineWithActions(currentAccount, dialogId)
+                        && savedStarGift.convert_stars > 0
+                        && (maxPeriod - (now - savedStarGift.date)) > 0;
+            }
+            return false;
+        }
         if (getInputStarGift() == null) return false;
         if (messageObject != null) {
             if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
@@ -6133,6 +6341,22 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private boolean canConvert() {
+        if (isSuperNovaTarget()) {
+            final int maxPeriod = 7 * 86400;
+            final int now = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
+                final TLRPC.TL_messageActionStarGift action = (TLRPC.TL_messageActionStarGift) messageObject.messageOwner.action;
+                final boolean out = messageObject.isOutOwner();
+                final boolean self = messageObject.getDialogId() == UserConfig.getInstance(currentAccount).getClientUserId();
+                return (!out || self) && !action.converted && !action.upgraded && action.convert_stars > 0 && (maxPeriod - (now - messageObject.messageOwner.date)) > 0;
+            } else if (savedStarGift != null) {
+                return savedStarGift.gift != null && !(savedStarGift.gift instanceof TL_stars.TL_starGiftUnique)
+                        && isMineWithActions(currentAccount, dialogId)
+                        && savedStarGift.convert_stars > 0
+                        && (maxPeriod - (now - savedStarGift.date)) > 0;
+            }
+            return false;
+        }
         if (getInputStarGift() == null) return false;
         if (messageObject != null) {
             if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
@@ -6158,8 +6382,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         final long dialogId;
         final long convert_stars;
         final int date;
+        final boolean isSn = isSuperNovaTarget();
         final TL_stars.InputSavedStarGift inputStarGift = getInputStarGift();
-        if (inputStarGift == null) {
+        if (!isSn && inputStarGift == null) {
             return;
         }
         if (messageObject != null) {
@@ -6189,7 +6414,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         } else {
             return;
         }
-        final int within = (int) MessagesController.getInstance(currentAccount).config.stargiftsConvertPeriodMax.getSeconds() - (ConnectionsManager.getInstance(currentAccount).getCurrentTime() - date);
+        final int maxSec = isSn ? 7 * 86400 : (int) MessagesController.getInstance(currentAccount).config.stargiftsConvertPeriodMax.getSeconds();
+        final int within = maxSec - (ConnectionsManager.getInstance(currentAccount).getCurrentTime() - date);
         final int withinDays = Math.max(1, within / (60 * 60 * 24));
         new AlertDialog.Builder(getContext(), resourcesProvider)
             .setTitle(getString(R.string.Gift2ConvertTitle))
@@ -6197,6 +6423,58 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             .setPositiveButton(getString(R.string.Gift2ConvertButton), (di, w) -> {
                 final AlertDialog progressDialog = new AlertDialog(ApplicationLoader.applicationContext, AlertDialog.ALERT_TYPE_SPINNER);
                 progressDialog.showDelayed(500);
+                if (isSn) {
+                    final org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = resolveSuperNovaMeta();
+                    if (meta == null || TextUtils.isEmpty(meta.id)) {
+                        progressDialog.dismissUnless(400);
+                        getBulletinFactory().createErrorBulletin("Hadya ma'lumoti topilmadi").show(false);
+                        return;
+                    }
+                    org.telegram.messenger.supernova.SuperNovaApiClient.convertNativeGift(currentAccount, meta.id, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ConvertResult>() {
+                        @Override
+                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ConvertResult res) {
+                            progressDialog.dismissUnless(400);
+                            StarsController sc = StarsController.getInstance(currentAccount);
+                            if (res != null) {
+                                sc.updateBalance(TL_stars.StarsAmount.ofStars(res.superstarsBalance));
+                            }
+                            org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().removeProfileGift(selfId, meta.id);
+                            if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
+                                TLRPC.TL_messageActionStarGift act = (TLRPC.TL_messageActionStarGift) messageObject.messageOwner.action;
+                                act.converted = true;
+                                act.flags |= TLObject.FLAG_3;
+                                ArrayList<TLRPC.Message> raws = new ArrayList<>();
+                                raws.add(messageObject.messageOwner);
+                                org.telegram.messenger.MessagesStorage.getInstance(currentAccount).putMessages(raws, true, true, false, 0, 0, 0L);
+                                ArrayList<MessageObject> mos = new ArrayList<>();
+                                mos.add(messageObject);
+                                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.replaceMessagesObjects, messageObject.getDialogId(), mos);
+                            }
+                            dismiss();
+                            sc.invalidateProfileGifts(selfId);
+                            sc.invalidateProfileGifts(0);
+                            sc.invalidateTransactions(true);
+                            final long gained = res != null ? res.convertStars : convert_stars;
+                            BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                            if (lastFragment != null) {
+                                BulletinFactory.of(lastFragment)
+                                        .createSimpleBulletin(
+                                                R.raw.stars_topup,
+                                                LocaleController.getString(R.string.Gift2ConvertedTitle),
+                                                LocaleController.formatPluralStringComma("Gift2Converted", (int) gained)
+                                        )
+                                        .show(true);
+                            }
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            progressDialog.dismissUnless(400);
+                            getBulletinFactory().createErrorBulletin("Almashtirish xatoligi: " + error).show(false);
+                        }
+                    });
+                    return;
+                }
                 final TL_stars.convertStarGift req = new TL_stars.convertStarGift();
                 req.stargift = inputStarGift;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -6486,7 +6764,68 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (walletCollectible != null && slug != null && slugStarGift != null) {
             refreshWalletCollectibleGift();
         }
-        if (slug != null && slugStarGift == null) {
+        if (slug != null && slugStarGift == null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(slug)) {
+            final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
+            progressDialog.showDelayed(500);
+            org.telegram.messenger.supernova.SuperNovaApiClient.getGiftBySlug(slug, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.SlugLookupResult>() {
+                @Override
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.SlugLookupResult res) {
+                    if (res == null || res.burned || res.gift == null) {
+                        progressDialog.dismiss();
+                        BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                        if (lastFragment != null) {
+                            BulletinFactory.of(lastFragment)
+                                .createSimpleBulletin(res != null && res.burned ? R.raw.fire_on : R.raw.error,
+                                    getString(res != null && res.burned ? R.string.UniqueGiftNotFoundBurned : R.string.UniqueGiftNotFound))
+                                .show();
+                        }
+                        return;
+                    }
+                    final String ownerName = !TextUtils.isEmpty(res.ownerFirstName) ? res.ownerFirstName : res.ownerUsername;
+                    final Runnable[] finish = new Runnable[1];
+                    final int[] retries = new int[]{0};
+                    finish[0] = () -> {
+                        StarsController sc = StarsController.getInstance(currentAccount);
+                        if ((sc.gifts == null || sc.gifts.isEmpty()) && retries[0] < 6) {
+                            retries[0]++;
+                            sc.loadStarGifts();
+                            AndroidUtilities.runOnUIThread(finish[0], 500);
+                            return;
+                        }
+                        long tgId = 0L;
+                        try { tgId = Long.parseLong(res.gift.tgGiftId); } catch (Exception ignore) {}
+                        org.telegram.messenger.supernova.SuperNovaGiftsBridge.ensureAttributesAndRun(currentAccount, tgId, attrs -> {
+                            progressDialog.dismiss();
+                            TL_stars.TL_starGiftUnique unique = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildUniqueStarGift(currentAccount, res.gift, 0, ownerName);
+                            if (unique != null) {
+                                slugStarGift = unique;
+                                set(slug, unique, null);
+                                StarGiftSheet.super.show();
+                            } else {
+                                BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                                if (lastFragment != null) {
+                                    BulletinFactory.of(lastFragment)
+                                        .createSimpleBulletin(R.raw.error, getString(R.string.UniqueGiftNotFound))
+                                        .show();
+                                }
+                            }
+                        });
+                    };
+                    finish[0].run();
+                }
+
+                @Override
+                public void onError(String error) {
+                    progressDialog.dismiss();
+                    BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                    if (lastFragment != null) {
+                        BulletinFactory.of(lastFragment)
+                            .createSimpleBulletin(R.raw.error, getString(R.string.UniqueGiftNotFound))
+                            .show();
+                    }
+                }
+            });
+        } else if (slug != null && slugStarGift == null) {
             final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
             progressDialog.showDelayed(500);
 
@@ -7037,9 +7376,13 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private void doUpgrade() {
         if (button.isLoading()) return;
 
-        if (savedStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift)) {
+        if (isSuperNovaTarget()) {
             final long myUid = UserConfig.getInstance(currentAccount).getClientUserId();
-            final long cost = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUpgradeStarsCost(savedStarGift);
+            final org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = resolveSuperNovaMeta();
+            if (meta == null || TextUtils.isEmpty(meta.id)) {
+                return;
+            }
+            final long cost = meta.upgradeStars > 0 ? meta.upgradeStars : 25L;
             final long curBal = org.telegram.messenger.supernova.SuperNovaConfig.getSuperStarsBalance(myUid);
             if (curBal < cost) {
                 getBulletinFactory()
@@ -7048,56 +7391,61 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         .show();
                 return;
             }
-            final String docId = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUserGiftDocId(savedStarGift);
-            if (TextUtils.isEmpty(docId)) {
-                return;
-            }
+            final String docId = meta.id;
+            long tgGiftId = 0L;
+            try { tgGiftId = Long.parseLong(meta.tgGiftId); } catch (Exception ignore) {}
+            if (tgGiftId == 0L && savedStarGift != null && savedStarGift.gift != null) tgGiftId = savedStarGift.gift.id;
             button.setLoading(true);
-            org.telegram.messenger.supernova.SuperNovaApiClient.upgradeNativeGift(
-                    currentAccount,
-                    docId,
-                    new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult>() {
-                        @Override
-                        public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult res) {
-                            button.setLoading(false);
-                            upgradedOnce = true;
-                            upgrade_form = null;
-                            sample_attributes = null;
-                            rolling = false;
-                            if (res != null && res.gift != null) {
-                                long ownerUid = getDialogId() == 0 ? myUid : getDialogId();
-                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(ownerUid, res.gift);
-                                TL_stars.SavedStarGift upgraded = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, ownerUid);
-                                if (upgraded != null) {
-                                    savedStarGift = upgraded;
-                                    set(savedStarGift, giftsList);
+            org.telegram.messenger.supernova.SuperNovaGiftsBridge.ensureAttributesAndRun(currentAccount, tgGiftId, attrs -> {
+                com.google.gson.JsonObject rolled = org.telegram.messenger.supernova.SuperNovaGiftsBridge.rollUpgradeAttributes(attrs);
+                org.telegram.messenger.supernova.SuperNovaApiClient.upgradeNativeGift(
+                        currentAccount,
+                        docId,
+                        rolled,
+                        new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult>() {
+                            @Override
+                            public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.NativeGiftResult res) {
+                                button.setLoading(false);
+                                upgradedOnce = true;
+                                upgrade_form = null;
+                                sample_attributes = null;
+                                rolling = false;
+                                if (res != null && res.gift != null) {
+                                    long ownerUid = getDialogId() == 0 ? myUid : getDialogId();
+                                    org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(res.gift);
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(ownerUid, res.gift);
+                                    TL_stars.SavedStarGift upgraded = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, ownerUid);
+                                    if (upgraded != null) {
+                                        savedStarGift = upgraded;
+                                        set(savedStarGift, giftsList);
+                                    }
                                 }
+                                StarsController.getInstance(currentAccount).invalidateProfileGifts(getDialogId());
+                                switchPage(PAGE_INFO, true);
+                                if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
+                                    LaunchActivity.instance.getFireworksOverlay().start(true);
+                                }
+                                int num = res != null && res.gift != null ? res.gift.upgradeNum : 1;
+                                getBulletinFactory()
+                                        .createSimpleBulletin(R.raw.star_premium_2, "Hadya kolleksiya (#" + num + ") darajasiga ko'tarildi! (-" + cost + " ⭐)")
+                                        .ignoreDetach()
+                                        .show();
                             }
-                            StarsController.getInstance(currentAccount).invalidateProfileGifts(getDialogId());
-                            switchPage(PAGE_INFO, true);
-                            if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
-                                LaunchActivity.instance.getFireworksOverlay().start(true);
-                            }
-                            int num = res != null && res.gift != null ? res.gift.upgradeNum : 1;
-                            getBulletinFactory()
-                                    .createSimpleBulletin(R.raw.star_premium_2, "Hadya kolleksiya (#" + num + ") darajasiga ko'tarildi! (-" + cost + " ⭐)")
-                                    .ignoreDetach()
-                                    .show();
-                        }
 
-                        @Override
-                        public void onError(String error) {
-                            button.setLoading(false);
-                            String msg = error != null && error.contains("insufficient_stars")
-                                    ? "SuperStars balansingiz yetarli emas!"
-                                    : "Upgrade xatoligi: " + error;
-                            getBulletinFactory()
-                                    .createSimpleBulletin(R.raw.error, msg)
-                                    .ignoreDetach()
-                                    .show();
+                            @Override
+                            public void onError(String error) {
+                                button.setLoading(false);
+                                String msg = error != null && error.contains("insufficient_stars")
+                                        ? "SuperStars balansingiz yetarli emas!"
+                                        : "Upgrade xatoligi: " + error;
+                                getBulletinFactory()
+                                        .createSimpleBulletin(R.raw.error, msg)
+                                        .ignoreDetach()
+                                        .show();
+                            }
                         }
-                    }
-            );
+                );
+            });
             return;
         }
 
@@ -8512,27 +8860,29 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     public void doTransfer(long dialogId, Utilities.Callback<TLRPC.TL_error> done) {
-        if (savedStarGift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaGift(savedStarGift)) {
-            final String docId = org.telegram.messenger.supernova.SuperNovaGiftsBridge.getUserGiftDocId(savedStarGift);
+        if (isSuperNovaTarget()) {
+            final org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift meta = resolveSuperNovaMeta();
+            final String docId = meta != null ? meta.id : "";
             final long myId = UserConfig.getInstance(currentAccount).getClientUserId();
             if (TextUtils.isEmpty(docId) || dialogId <= 0 || dialogId == myId) {
                 BulletinFactory.global().createSimpleBulletin(R.raw.error, "O‘tkazish uchun boshqa foydalanuvchini tanlang").show();
                 if (done != null) done.run(null);
                 return;
             }
-            org.telegram.messenger.supernova.SuperNovaApiClient.transferNativeGift(currentAccount, docId, dialogId, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift>() {
+            org.telegram.messenger.supernova.SuperNovaApiClient.transferNativeGift(currentAccount, docId, dialogId, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.TransferResult>() {
                 @Override
-                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift transferred) {
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.TransferResult res) {
                     org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().removeProfileGift(myId, docId);
-                    if (transferred != null) {
-                        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(dialogId, transferred);
+                    if (res != null && res.gift != null) {
+                        org.telegram.messenger.supernova.SuperNovaGiftsBridge.registerMetadata(res.gift);
+                        org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(dialogId, res.gift);
                     }
                     StarsController sc = StarsController.getInstance(currentAccount);
                     sc.invalidateProfileGifts(myId);
                     sc.invalidateProfileGifts(0);
                     sc.invalidateProfileGifts(dialogId);
-                    if (savedStarGift.gift instanceof TL_stars.TL_starGiftUnique) {
-                        sc.insertVisualGiftChatMessage(dialogId, savedStarGift.gift, savedStarGift.saved_id, false, null, true);
+                    if (res != null && res.chatEvent != null) {
+                        sc.applyGiftChatEvents(java.util.Collections.singletonList(res.chatEvent), 0);
                     }
                     if (done != null) done.run(null);
                     dismiss();

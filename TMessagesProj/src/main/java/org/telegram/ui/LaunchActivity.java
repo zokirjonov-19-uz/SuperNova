@@ -4288,6 +4288,37 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     FileLog.e(e);
                 }
             });
+        } else if (uniqueGiftSlug != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(uniqueGiftSlug)) {
+            final String targetSlug = uniqueGiftSlug;
+            org.telegram.messenger.supernova.SuperNovaApiClient.getGiftBySlug(targetSlug, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.SlugLookupResult>() {
+                @Override
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.SlugLookupResult res) {
+                    if (res == null || res.burned || res.gift == null) {
+                        try { dismissLoading.run(); } catch (Exception ignore) {}
+                        final BaseFragment lastFragment = getSafeLastFragment();
+                        if (lastFragment != null) {
+                            BulletinFactory.of(lastFragment)
+                                    .createSimpleBulletin(res != null && res.burned ? R.raw.fire_on : R.raw.error,
+                                            LocaleController.getString(res != null && res.burned ? R.string.UniqueGiftNotFoundBurned : R.string.UniqueGiftNotFound))
+                                    .show();
+                        }
+                        return;
+                    }
+                    final String ownerName = !TextUtils.isEmpty(res.ownerFirstName) ? res.ownerFirstName : res.ownerUsername;
+                    openSuperNovaSlugGift(intentAccount, targetSlug, res.gift, ownerName, dismissLoading, 0);
+                }
+
+                @Override
+                public void onError(String error) {
+                    try { dismissLoading.run(); } catch (Exception ignore) {}
+                    final BaseFragment lastFragment = getSafeLastFragment();
+                    if (lastFragment != null) {
+                        BulletinFactory.of(lastFragment)
+                                .createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.UniqueGiftNotFound))
+                                .show();
+                    }
+                }
+            });
         } else if (uniqueGiftSlug != null) {
             TL_stars.getUniqueStarGift req = new TL_stars.getUniqueStarGift();
             req.slug = uniqueGiftSlug;
@@ -9550,5 +9581,48 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
             return AndroidUtilities.fixedDispatchApplyWindowInsets(insets, this);
         }
+    }
+
+    private void openSuperNovaSlugGift(
+            int intentAccount,
+            String slug,
+            org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift rg,
+            String ownerName,
+            Runnable dismissLoading,
+            int retryCount
+    ) {
+        StarsController sc = StarsController.getInstance(intentAccount);
+        if (sc.gifts == null || sc.gifts.isEmpty()) {
+            sc.loadStarGifts();
+            if (retryCount < 6) {
+                AndroidUtilities.runOnUIThread(() -> openSuperNovaSlugGift(intentAccount, slug, rg, ownerName, dismissLoading, retryCount + 1), 500);
+                return;
+            }
+        }
+        long tgId = 0L;
+        try { tgId = Long.parseLong(rg.tgGiftId); } catch (Exception ignore) {}
+        org.telegram.messenger.supernova.SuperNovaGiftsBridge.ensureAttributesAndRun(intentAccount, tgId, attrs -> {
+            try { dismissLoading.run(); } catch (Exception ignore) {}
+            TL_stars.TL_starGiftUnique unique = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildUniqueStarGift(intentAccount, rg, 0, ownerName);
+            BaseFragment lastFragment = getSafeLastFragment();
+            if (unique == null) {
+                if (lastFragment != null) {
+                    BulletinFactory.of(lastFragment)
+                            .createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.UniqueGiftNotFound))
+                            .show();
+                }
+                return;
+            }
+            final StarGiftSheet sheet = new StarGiftSheet(LaunchActivity.this, intentAccount, 0, null).set(slug, unique, null);
+            if (lastFragment != null) {
+                if (lastFragment.getLastStoryViewer() != null && lastFragment.getLastStoryViewer().isFullyVisible()) {
+                    lastFragment.getLastStoryViewer().showDialog(sheet);
+                } else {
+                    lastFragment.showDialog(sheet);
+                }
+            } else {
+                sheet.show();
+            }
+        });
     }
 }

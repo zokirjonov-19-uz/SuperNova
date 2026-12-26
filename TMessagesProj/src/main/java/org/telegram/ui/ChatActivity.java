@@ -3060,6 +3060,20 @@ public class ChatActivity extends BaseFragment implements
                     updateVisibleRows();
                 }
             });
+            if (dialog_id > 0) {
+                org.telegram.messenger.supernova.SuperNovaApiClient.getGiftEvents(currentAccount, dialog_id, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent>>() {
+                    @Override
+                    public void onSuccess(java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent> events) {
+                        if (events != null && !events.isEmpty()) {
+                            org.telegram.ui.Stars.StarsController.getInstance(currentAccount).applyGiftChatEvents(events, 0);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String error) {
+                    }
+                });
+            }
         }
 
         if (chatMode == MODE_PINNED) {

@@ -4202,6 +4202,31 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
                         replaceTags(formatString(R.string.GiftOfferRejectConfirmText, DialogObject.getShortName(currentMessageObject.getDialogId()))),
                         getString(R.string.GiftOfferRejectConfirmConfirm), true,
                 () -> {
+                    if (currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGiftPurchaseOffer) {
+                        TLRPC.TL_messageActionStarGiftPurchaseOffer offerAct = (TLRPC.TL_messageActionStarGiftPurchaseOffer) currentMessageObject.messageOwner.action;
+                        if (offerAct.gift != null && org.telegram.messenger.supernova.SuperNovaGiftsBridge.isSuperNovaSlug(offerAct.gift.slug)) {
+                            String offerId = org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getOfferIdByMsgId(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId());
+                            if (!TextUtils.isEmpty(offerId)) {
+                                org.telegram.messenger.supernova.SuperNovaApiClient.resolveGiftOffer(currentAccount, offerId, true, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.OfferResolveResult>() {
+                                    @Override
+                                    public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.OfferResolveResult res) {
+                                        java.util.ArrayList<org.telegram.messenger.supernova.SuperNovaApiClient.GiftChatEvent> evs = new java.util.ArrayList<>();
+                                        if (res != null && res.updatedEvent != null) evs.add(res.updatedEvent);
+                                        if (res != null && res.secondaryEvent != null) evs.add(res.secondaryEvent);
+                                        if (!evs.isEmpty()) {
+                                            org.telegram.ui.Stars.StarsController.getInstance(currentAccount).applyGiftChatEvents(evs, 0);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onError(String error) {
+                                        BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Taklifni rad etishda xatolik: " + error).show();
+                                    }
+                                });
+                            }
+                            return;
+                        }
+                    }
                     TL_payments.TL_resolveStarGiftOffer req = new TL_payments.TL_resolveStarGiftOffer();
                     req.offer_msg_id = getMessageObject().getId();
                     req.decline = true;
