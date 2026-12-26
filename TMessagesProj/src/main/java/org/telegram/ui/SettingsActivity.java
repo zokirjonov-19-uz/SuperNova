@@ -812,13 +812,16 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
 
         items.add(SettingCell.Factory.of(9901, 0xFF7C3AED, 0xFF4F46E5, R.drawable.settings_premium, "SuperNova Privacy & Ghost", "Ghost Rejim, Anti-Delete, bir martalik media"));
+        if (org.telegram.messenger.supernova.SuperNovaConfig.isAdminUser(getUserConfig().getClientUserId())) {
+            items.add(SettingCell.Factory.of(9903, 0xFFEC4899, 0xFF7C3AED, R.drawable.settings_premium, "SuperNova Admin Panel", "Cheklangan giftlar, promo kodlar, balans, havolalar"));
+        }
         if (!getMessagesController().premiumFeaturesBlocked() && !org.telegram.messenger.supernova.SuperNovaConfig.isAppPremium(getUserConfig().getClientUserId())) {
             items.add(SettingCell.Factory.of(11, 0xFFB659FF, 0xFF617CFF, R.drawable.settings_premium, getString(R.string.TelegramPremium)));
         }
         {
             StarsController c = StarsController.getInstance(currentAccount);
             long balance = org.telegram.messenger.supernova.SuperNovaConfig.getSuperStarsBalance(getUserConfig().getClientUserId());
-            items.add(SettingCell.Factory.of(12, 0xFFEFA612, 0xFFE77512, R.drawable.settings_stars, "SuperStars", null, balance > 0 ? StarsIntroActivity.formatStarsAmount(TL_stars.StarsAmount.ofStars(balance), 0.85f, ' ') : "0 ⭐"));
+            items.add(SettingCell.Factory.of(12, 0xFF7C3AED, 0xFF06B6D4, R.drawable.settings_stars, "SuperStars", null, balance > 0 ? StarsIntroActivity.formatStarsAmount(TL_stars.StarsAmount.ofStars(balance), 0.85f, ' ') : "0"));
         }
         final StarsController tonEarnings = StarsController.getTonInstance(currentAccount);
         final TL_stars.StarsAmount tonBalance = tonEarnings.getBalance();
@@ -938,6 +941,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
             case 9901:
                 presentSettingFragment(new org.telegram.ui.supernova.SuperNovaSettingsActivity());
+                break;
+            case 9903:
+                presentSettingFragment(new org.telegram.ui.supernova.SuperNovaAdminActivity());
                 break;
             case 11:
                 presentSettingFragment(new PremiumPreviewFragment("settings"));

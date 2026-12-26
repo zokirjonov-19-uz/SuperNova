@@ -146,6 +146,70 @@ public class EmojiThemes {
         return themeItem;
     }
 
+    public static EmojiThemes createSuperNovaTheme(int currentAccount) {
+        TLRPC.TL_theme tl = new TLRPC.TL_theme();
+        tl.id = -7559431670L;
+        tl.access_hash = 1L;
+        tl.title = "SuperNova";
+        tl.slug = "supernova_cosmic";
+        tl.emoticon = "\uD83C\uDF0C"; // 🌌
+        tl.flags = 16 | 32; // has settings + emoticon
+
+        // Index 0: SuperNova Cosmic Starlight (Light)
+        TLRPC.TL_themeSettings light = new TLRPC.TL_themeSettings();
+        light.base_theme = new TLRPC.TL_baseThemeClassic();
+        light.accent_color = 0xFF6D28D9;
+        light.outbox_accent_color = 0xFF7C3AED;
+        light.message_colors_animated = true;
+        light.message_colors.add(0xFF7C3AED);
+        light.message_colors.add(0xFF4F46E5);
+        light.message_colors.add(0xFF0891B2);
+        light.flags = 1 | 2 | 4 | 8;
+
+        TLRPC.TL_wallPaperNoFile lightWp = new TLRPC.TL_wallPaperNoFile();
+        lightWp.id = -7559431671L;
+        lightWp.isDefault = false;
+        lightWp.dark = false;
+        lightWp.flags = 4; // has settings
+        lightWp.settings = new TLRPC.TL_wallPaperSettings();
+        lightWp.settings.background_color = 0xFFF5F3FF;
+        lightWp.settings.second_background_color = 0xFFEDE9FE;
+        lightWp.settings.third_background_color = 0xFFE0E7FF;
+        lightWp.settings.fourth_background_color = 0xFFE0F2FE;
+        lightWp.settings.rotation = 45;
+        lightWp.settings.flags = 1 | 16 | 32 | 64;
+        light.wallpaper = lightWp;
+        tl.settings.add(light);
+
+        // Index 1: SuperNova Cosmic Nebula (Dark)
+        TLRPC.TL_themeSettings dark = new TLRPC.TL_themeSettings();
+        dark.base_theme = new TLRPC.TL_baseThemeNight();
+        dark.accent_color = 0xFFA78BFA;
+        dark.outbox_accent_color = 0xFF7C3AED;
+        dark.message_colors_animated = true;
+        dark.message_colors.add(0xFF7C3AED);
+        dark.message_colors.add(0xFF4338CA);
+        dark.message_colors.add(0xFF0E7490);
+        dark.flags = 1 | 2 | 4 | 8;
+
+        TLRPC.TL_wallPaperNoFile darkWp = new TLRPC.TL_wallPaperNoFile();
+        darkWp.id = -7559431672L;
+        darkWp.isDefault = false;
+        darkWp.dark = true;
+        darkWp.flags = 4 | 16; // has settings + dark
+        darkWp.settings = new TLRPC.TL_wallPaperSettings();
+        darkWp.settings.background_color = 0xFF070914;
+        darkWp.settings.second_background_color = 0xFF14102E;
+        darkWp.settings.third_background_color = 0xFF1E113A;
+        darkWp.settings.fourth_background_color = 0xFF0B1C2E;
+        darkWp.settings.rotation = 45;
+        darkWp.settings.flags = 1 | 16 | 32 | 64;
+        dark.wallpaper = darkWp;
+        tl.settings.add(dark);
+
+        return createPreviewFullTheme(currentAccount, tl);
+    }
+
     public static EmojiThemes createChatThemesRemoved(int currentAccount) {
 
         EmojiThemes themeItem = new EmojiThemes(currentAccount);

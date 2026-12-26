@@ -392,8 +392,36 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
         tabs[INDEX_CONTACTS].setOnLongClickListener(v -> {
             ItemOptions o = ItemOptions.makeOptions(this, v);
-            o.add(R.drawable.msg_openprofile, "Instagram’ga kirish", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openLogin());
-            o.add(R.drawable.msg_retry, "Reels yangilash", () -> org.telegram.ui.supernova.ReelsWebViewManager.getInstance().reload());
+            Runnable switchToReels = () -> {
+                if (viewPager != null) {
+                    viewPager.scrollToPosition(positionNewsOrContacts());
+                }
+            };
+            o.add(R.drawable.msg_home, "Lenta", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openFeed();
+            });
+            o.add(R.drawable.msg_search, "Qidiruv", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openExplore();
+            });
+            o.add(R.drawable.msg_message, "DM", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openDirect();
+            });
+            o.add(R.drawable.msg_openprofile, "Profil", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openProfile();
+            });
+            o.add(R.drawable.msg_video, "Reels", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().openReels();
+            });
+            o.add(R.drawable.msg_retry, "Yangilash", () -> {
+                switchToReels.run();
+                org.telegram.ui.supernova.ReelsWebViewManager.getInstance().reload();
+            });
+            o.addGap();
             o.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
                 Bundle cArgs = new Bundle();
                 cArgs.putBoolean("needPhonebook", true);

@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SuperNovaDatabase extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "supernova_local_vault.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
     private static final Gson GSON = new Gson();
 
     private static volatile SuperNovaDatabase instance;
@@ -44,6 +44,7 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
     private static final Set<String> editedKeysCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Map<String, List<CustomEmojiItem>> customEmojiByMsgCache = new ConcurrentHashMap<>();
     private static final Map<String, List<CustomEmojiBucket>> customEmojiByHashCache = new ConcurrentHashMap<>();
+    private static final Map<Long, List<SuperNovaApiClient.ReceivedGift>> profileGiftsCache = new ConcurrentHashMap<>();
     private static volatile boolean cacheLoaded = false;
 
     public static class CustomEmojiItem {
@@ -147,6 +148,10 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
         db.execSQL(
                 "CREATE INDEX IF NOT EXISTS idx_ce_hash ON custom_emojis(sender_id, text_hash)"
         );
+        db.execSQL(
+                "CREATE TABLE IF NOT EXISTS profile_gifts (" +
+                        "owner_id INTEGER PRIMARY KEY, gifts_json TEXT, updated_at INTEGER)"
+        );
     }
 
     @Override
@@ -186,11 +191,70 @@ public class SuperNovaDatabase extends SQLiteOpenHelper {
                         }
                     }
                 }
+                try (Cursor c = db.rawQuery("SELECT owner_id, gifts_json FROM profile_gifts", null)) {
+                    while (c.moveToNext()) {
+                        long ownerId = c.getLong(0);
+                        List<SuperNovaApiClient.ReceivedGift> list = parseGiftsJson(c.getString(1));
+                        if (ownerId > 0 && !list.isEmpty()) {
+                            profileGiftsCache.put(ownerId, list);
+                        }
+                    }
+                }
                 cacheLoaded = true;
             } catch (Exception e) {
                 FileLog.e("SuperNovaDB preload failed", e);
             }
         });
+    }
+
+    private static List<SuperNovaApiClient.ReceivedGift> parseGiftsJson(String json) {
+        List<SuperNovaApiClient.ReceivedGift> out = new ArrayList<>();
+        if (TextUtils.isEmpty(json)) return out;
+        try {
+            JsonArray arr = GSON.fromJson(json, JsonArray.class);
+            if (arr != null) {
+                for (JsonElement el : arr) {
+                    SuperNovaApiClient.ReceivedGift rg = GSON.fromJson(el, SuperNovaApiClient.ReceivedGift.class);
+                    if (rg != null && !TextUtils.isEmpty(rg.id) && !TextUtils.isEmpty(rg.tgGiftId)) {
+                        out.add(rg);
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        return out;
+    }
+
+    public List<SuperNovaApiClient.ReceivedGift> getCachedProfileGifts(long ownerId) {
+        if (ownerId <= 0) return Collections.emptyList();
+        List<SuperNovaApiClient.ReceivedGift> list = profileGiftsCache.get(ownerId);
+        return list != null ? new ArrayList<>(list) : Collections.emptyList();
+    }
+
+    public void saveProfileGifts(long ownerId, List<SuperNovaApiClient.ReceivedGift> gifts) {
+        if (ownerId <= 0 || gifts == null) return;
+        List<SuperNovaApiClient.ReceivedGift> copy = new ArrayList<>(gifts);
+        profileGiftsCache.put(ownerId, copy);
+        String json = GSON.toJson(copy);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put("owner_id", ownerId);
+                cv.put("gifts_json", json);
+                cv.put("updated_at", System.currentTimeMillis());
+                getWritableDatabase().insertWithOnConflict("profile_gifts", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            } catch (Exception e) {
+                FileLog.e("SuperNovaDB saveProfileGifts failed", e);
+            }
+        });
+    }
+
+    public void addSingleProfileGift(long ownerId, SuperNovaApiClient.ReceivedGift gift) {
+        if (ownerId <= 0 || gift == null || TextUtils.isEmpty(gift.id)) return;
+        List<SuperNovaApiClient.ReceivedGift> cur = getCachedProfileGifts(ownerId);
+        cur.removeIf(g -> g != null && gift.id.equals(g.id));
+        cur.add(0, gift);
+        saveProfileGifts(ownerId, cur);
     }
 
     private static List<CustomEmojiItem> parseItemsJson(String json) {

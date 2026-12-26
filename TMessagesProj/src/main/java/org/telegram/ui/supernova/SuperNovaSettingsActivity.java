@@ -1,36 +1,43 @@
 package org.telegram.ui.supernova;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
-
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
 
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.supernova.SuperNovaApiClient;
 import org.telegram.messenger.supernova.SuperNovaConfig;
 import org.telegram.messenger.supernova.SuperNovaDatabase;
-import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.HeaderCell;
-import org.telegram.ui.Cells.TextCheckCell;
-import org.telegram.ui.Cells.TextInfoPrivacyCell;
-import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
 
-public class SuperNovaSettingsActivity extends BaseFragment {
+import java.util.ArrayList;
 
-    private LinearLayout content;
-    private final Runnable configListener = this::rebuildContent;
+public class SuperNovaSettingsActivity extends UniversalFragment {
+
+    private static final int ID_GHOST_MASTER = 1;
+    private static final int ID_GHOST_DONT_READ = 2;
+    private static final int ID_GHOST_DONT_TYPE = 3;
+    private static final int ID_GHOST_OFFLINE = 4;
+    private static final int ID_GHOST_STORIES = 5;
+    private static final int ID_GHOST_READ_ON_REPLY = 6;
+    private static final int ID_SAVE_DELETED = 10;
+    private static final int ID_SAVE_EDITED = 11;
+    private static final int ID_SAVE_DELETED_MEDIA = 12;
+    private static final int ID_KEEP_ONETIME = 13;
+    private static final int ID_BYPASS_RESTRICTIONS = 20;
+    private static final int ID_DISABLE_ADS = 21;
+    private static final int ID_TIME_SECONDS = 22;
+    private static final int ID_CLEAR_VAULT = 30;
+
+    private final Runnable configListener = () -> {
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    };
 
     @Override
     public boolean onFragmentCreate() {
@@ -46,151 +53,129 @@ public class SuperNovaSettingsActivity extends BaseFragment {
     }
 
     @Override
-    public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitle("SuperNova Privacy & Ghost");
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) finishFragment();
-            }
-        });
-
-        ScrollView scrollView = new ScrollView(context);
-        scrollView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-
-        content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        scrollView.addView(content, LayoutHelper.createScroll(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
-
-        rebuildContent();
-        fragmentView = scrollView;
-        return fragmentView;
+    protected boolean useSimpleActionBar() {
+        return true;
     }
 
-    private void rebuildContent() {
-        if (content == null || getContext() == null) return;
-        Context context = getContext();
-        content.removeAllViews();
+    @Override
+    protected CharSequence getTitle() {
+        return "SuperNova Privacy & Ghost";
+    }
 
-        long myId = UserConfig.getInstance(currentAccount).getClientUserId();
-        boolean isPrem = SuperNovaConfig.isAppPremium(myId);
-        long balance = SuperNovaConfig.getSuperStarsBalance(myId);
+    @Override
+    public View createView(Context context) {
+        setHasOwnBackground(true);
+        View view = super.createView(context);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
+        return view;
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         boolean canUse = SuperNovaConfig.canUsePrivacy(currentAccount);
-        String badge = SuperNovaConfig.getBadgeEmoji(myId);
 
-        // Status hero card
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF4C1D95, 0xFF1E1B4B}
-        );
-        bg.setCornerRadius(dp(16));
-        card.setBackground(bg);
+        items.add(UItem.asHeader("Ghost Rejim (Yashirinlik)"));
+        items.add(UItem.asCheck(ID_GHOST_MASTER, "Ghost Rejim (Asosiy kalit)").setChecked(SuperNovaConfig.isGhostMaster()));
+        items.add(UItem.asCheck(ID_GHOST_DONT_READ, "Xabarlarni o‘qildi qilmaslik (✓✓)").setChecked(SuperNovaConfig.isGhostDontReadPref()));
+        items.add(UItem.asCheck(ID_GHOST_DONT_TYPE, "«Yozmoqda...» holatini yashirish").setChecked(SuperNovaConfig.isGhostDontTypePref()));
+        items.add(UItem.asCheck(ID_GHOST_OFFLINE, "«Onlayn» holatini yashirish").setChecked(SuperNovaConfig.isGhostOfflinePref()));
+        items.add(UItem.asCheck(ID_GHOST_STORIES, "Story’larni yashirin ko‘rish").setChecked(SuperNovaConfig.isGhostStoriesPref()));
+        items.add(UItem.asCheck(ID_GHOST_READ_ON_REPLY, "Javob yozganda o‘qildi qilish").setChecked(SuperNovaConfig.isGhostReadOnReplyPref()));
+        items.add(UItem.asShadow(canUse
+                ? "Ghost rejim yoqilganda suhbatdosh sizning xabarni o‘qiganingizni, yozayotganingizni yoki onlayn ekanligingizni ko‘rmaydi."
+                : "Ghost va maxfiylik funksiyalari hozircha faqat SuperNova App Premium foydalanuvchilari uchun ochiq."));
 
-        TextView title = new TextView(context);
-        title.setText((badge.isEmpty() ? "💎" : badge) + " SuperNova " + (isPrem ? "App Premium (Faol)" : "Oddiy rejim"));
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        title.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
-        card.addView(title);
+        items.add(UItem.asHeader("Anti-Delete va Tarix"));
+        items.add(UItem.asCheck(ID_SAVE_DELETED, "O‘chirilgan xabarlarni saqlash").setChecked(SuperNovaConfig.isSaveDeletedPref()));
+        items.add(UItem.asCheck(ID_SAVE_EDITED, "Tahrirlash tarixini saqlash").setChecked(SuperNovaConfig.isSaveEditedPref()));
+        items.add(UItem.asCheck(ID_SAVE_DELETED_MEDIA, "O‘chirilgan media fayllarni saqlash").setChecked(SuperNovaConfig.isSaveDeletedMediaPref()));
+        items.add(UItem.asCheck(ID_KEEP_ONETIME, "1 martalik rasm/videolarni saqlash").setChecked(SuperNovaConfig.isKeepOneTimeMediaPref()));
+        items.add(UItem.asShadow("Barcha o‘chirilgan xabarlar, tahrirlash tarixi va bir martalik medialar faqat telefoningizning lokal xotirasida saqlanadi."));
 
-        TextView sub = new TextView(context);
-        sub.setText("⭐ SuperStars balansi: " + balance + "\nID: " + myId + " · Ruxsat: " + (canUse ? "Ochiq ✅" : "Faqat App Premium 🔒"));
-        sub.setTextColor(0xFFE0E7FF);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        card.addView(sub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
+        items.add(UItem.asHeader("Cheklovlar va Qulayliklar"));
+        items.add(UItem.asCheck(ID_BYPASS_RESTRICTIONS, "Skrinshot va saqlash cheklovini chetlab o‘tish").setChecked(SuperNovaConfig.isBypassRestrictionsPref()));
+        items.add(UItem.asCheck(ID_DISABLE_ADS, "Homiy reklamalarni bloklash").setChecked(SuperNovaConfig.isDisableAdsPref()));
+        items.add(UItem.asCheck(ID_TIME_SECONDS, "Vaqtni soniyalar bilan ko‘rsatish (14:32:08)").setChecked(SuperNovaConfig.isShowTimeWithSecondsPref()));
+        items.add(UItem.asShadow("Qo‘shimcha qulaylik sozlamalari darhol kuchga kiradi."));
 
-        TextView storeBtn = new TextView(context);
-        storeBtn.setText("🎁 SuperStars & Giftlar do‘koni");
-        storeBtn.setTextColor(Color.WHITE);
-        storeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        storeBtn.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
-        storeBtn.setGravity(Gravity.CENTER);
-        storeBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(0xFF7C3AED);
-        btnBg.setCornerRadius(dp(10));
-        storeBtn.setBackground(btnBg);
-        storeBtn.setOnClickListener(v -> showDialog(new SuperNovaStoreSheet(context, currentAccount, 0L)));
-        card.addView(storeBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        items.add(UItem.asButton(ID_CLEAR_VAULT, R.drawable.msg_delete, "Lokal o‘chirilganlar xotirasini tozalash").red());
+        items.add(UItem.asShadow(""));
+    }
 
-        content.addView(card, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 12, 12, 12, 8));
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        boolean canUse = SuperNovaConfig.canUsePrivacy(currentAccount);
+        int id = item.id;
 
-        if (!canUse) {
-            TextInfoPrivacyCell lockCell = new TextInfoPrivacyCell(context);
-            lockCell.setText("Bu funksiyalar hozirda faqat App Premium foydalanuvchilar uchun ochiq. Admin bot orqali App Premium oling yoki umumiy ruxsat yoqilishini kuting.");
-            content.addView(lockCell);
+        if (id == ID_TIME_SECONDS) {
+            SuperNovaConfig.setShowTimeWithSecondsPref(!SuperNovaConfig.isShowTimeWithSecondsPref());
+            listView.adapter.update(true);
+            return;
         }
 
-        // Ghost Mode Section
-        addHeader(context, "👻 Ghost Rejim (Yashirinlik)");
-        addToggle(context, "Ghost Rejim (Asosiy kalit)", SuperNovaConfig.isGhostMaster(), canUse, v -> SuperNovaConfig.setGhostMaster(v));
-        addToggle(context, "Xabarlarni o‘qildi qilmaslik (✓✓)", SuperNovaConfig.isGhostDontReadPref(), canUse, v -> SuperNovaConfig.setGhostDontReadPref(v));
-        addToggle(context, "«Yozmoqda...» holatini yashirish", SuperNovaConfig.isGhostDontTypePref(), canUse, v -> SuperNovaConfig.setGhostDontTypePref(v));
-        addToggle(context, "«Onlayn» holatini yashirish", SuperNovaConfig.isGhostOfflinePref(), canUse, v -> SuperNovaConfig.setGhostOfflinePref(v));
-        addToggle(context, "Story’larni yashirin ko‘rish", SuperNovaConfig.isGhostStoriesPref(), canUse, v -> SuperNovaConfig.setGhostStoriesPref(v));
-        addToggle(context, "Javob yozganda o‘qildi qilish", SuperNovaConfig.isGhostReadOnReplyPref(), canUse, v -> SuperNovaConfig.setGhostReadOnReplyPref(v));
-
-        // Anti-Delete & History Section
-        addHeader(context, "🗑 Anti-Delete va Tarix (Faqat telefonda)");
-        addToggle(context, "O‘chirilgan xabarlarni saqlash", SuperNovaConfig.isSaveDeletedPref(), canUse, v -> SuperNovaConfig.setSaveDeletedPref(v));
-        addToggle(context, "Tahrirlash tarixini saqlash", SuperNovaConfig.isSaveEditedPref(), canUse, v -> SuperNovaConfig.setSaveEditedPref(v));
-        addToggle(context, "O‘chirilgan mediani saqlab qolish", SuperNovaConfig.isSaveDeletedMediaPref(), canUse, v -> SuperNovaConfig.setSaveDeletedMediaPref(v));
-
-        TextSettingsCell clearBtn = new TextSettingsCell(context);
-        clearBtn.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        clearBtn.setText("🧹 Barcha o‘chirilgan xabarlar bazasini tozalash", false);
-        clearBtn.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
-        clearBtn.setOnClickListener(v -> {
+        if (id == ID_CLEAR_VAULT) {
             SuperNovaDatabase.getInstance().clearAllDeleted(currentAccount);
-            BulletinFactory.of(this).createSimpleBulletin(androidx.core.content.ContextCompat.getDrawable(context, R.drawable.msg_delete), "Lokal baza tozalandi").show();
-        });
-        content.addView(clearBtn);
+            BulletinFactory.of(this).createSimpleBulletin(
+                    ContextCompat.getDrawable(getContext(), R.drawable.msg_delete),
+                    "Lokal xotira tozalandi"
+            ).show();
+            return;
+        }
 
-        // One-Time Media & Restrictions Section
-        addHeader(context, "🛡 Bir martalik media va Cheklovlar");
-        addToggle(context, "Bir martalik rasm/video/ovozlarni o‘chirmaslik", SuperNovaConfig.isKeepOneTimeMediaPref(), canUse, v -> SuperNovaConfig.setKeepOneTimeMediaPref(v));
-        addToggle(context, "Nusxalash / Forward / Skrinshotga ruxsat", SuperNovaConfig.isBypassRestrictionsPref(), canUse, v -> SuperNovaConfig.setBypassRestrictionsPref(v));
+        if (!canUse) {
+            BulletinFactory.of(this).createSimpleBulletin(
+                    ContextCompat.getDrawable(getContext(), R.drawable.settings_premium),
+                    "Bu funksiya faqat App Premium foydalanuvchilari uchun"
+            ).show();
+            return;
+        }
 
-        // Extra Section
-        addHeader(context, "✨ Qo‘shimcha imkoniyatlar");
-        addToggle(context, "Sponsored reklamalarni o‘chirish", SuperNovaConfig.isDisableAdsPref(), canUse || isPrem, v -> SuperNovaConfig.setDisableAdsPref(v));
-        addToggle(context, "Xabar vaqtini soniyalargacha ko‘rsatish", SuperNovaConfig.isShowTimeWithSecondsPref(), true, v -> SuperNovaConfig.setShowTimeWithSecondsPref(v));
-
-        TextInfoPrivacyCell note = new TextInfoPrivacyCell(context);
-        note.setText("O‘chirilgan xabarlar va tahrirlash tarixi faqat sizning telefoningizdagi lokal bazada saqlanadi, serverga yuborilmaydi.");
-        content.addView(note);
-    }
-
-    private void addHeader(Context context, String title) {
-        HeaderCell hc = new HeaderCell(context);
-        hc.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        hc.setText(title);
-        content.addView(hc, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
-    }
-
-    private interface BoolSetter {
-        void set(boolean val);
-    }
-
-    private void addToggle(Context context, String title, boolean checked, boolean enabled, BoolSetter setter) {
-        TextCheckCell cell = new TextCheckCell(context);
-        cell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        cell.setTextAndCheck(title, checked, true);
-        cell.setEnabled(enabled);
-        cell.setAlpha(enabled ? 1f : 0.5f);
-        cell.setOnClickListener(v -> {
-            if (!enabled) {
-                BulletinFactory.of(this).createSimpleBulletin(androidx.core.content.ContextCompat.getDrawable(context, R.drawable.msg_info), "Faqat App Premium foydalanuvchilar uchun").show();
+        switch (id) {
+            case ID_GHOST_MASTER:
+                SuperNovaConfig.setGhostMaster(!SuperNovaConfig.isGhostMaster());
+                break;
+            case ID_GHOST_DONT_READ:
+                SuperNovaConfig.setGhostDontReadPref(!SuperNovaConfig.isGhostDontReadPref());
+                break;
+            case ID_GHOST_DONT_TYPE:
+                SuperNovaConfig.setGhostDontTypePref(!SuperNovaConfig.isGhostDontTypePref());
+                break;
+            case ID_GHOST_OFFLINE:
+                SuperNovaConfig.setGhostOfflinePref(!SuperNovaConfig.isGhostOfflinePref());
+                break;
+            case ID_GHOST_STORIES:
+                SuperNovaConfig.setGhostStoriesPref(!SuperNovaConfig.isGhostStoriesPref());
+                break;
+            case ID_GHOST_READ_ON_REPLY:
+                SuperNovaConfig.setGhostReadOnReplyPref(!SuperNovaConfig.isGhostReadOnReplyPref());
+                break;
+            case ID_SAVE_DELETED:
+                SuperNovaConfig.setSaveDeletedPref(!SuperNovaConfig.isSaveDeletedPref());
+                break;
+            case ID_SAVE_EDITED:
+                SuperNovaConfig.setSaveEditedPref(!SuperNovaConfig.isSaveEditedPref());
+                break;
+            case ID_SAVE_DELETED_MEDIA:
+                SuperNovaConfig.setSaveDeletedMediaPref(!SuperNovaConfig.isSaveDeletedMediaPref());
+                break;
+            case ID_KEEP_ONETIME:
+                SuperNovaConfig.setKeepOneTimeMediaPref(!SuperNovaConfig.isKeepOneTimeMediaPref());
+                break;
+            case ID_BYPASS_RESTRICTIONS:
+                SuperNovaConfig.setBypassRestrictionsPref(!SuperNovaConfig.isBypassRestrictionsPref());
+                break;
+            case ID_DISABLE_ADS:
+                SuperNovaConfig.setDisableAdsPref(!SuperNovaConfig.isDisableAdsPref());
+                break;
+            default:
                 return;
-            }
-            boolean next = !cell.isChecked();
-            cell.setChecked(next);
-            setter.set(next);
-        });
-        content.addView(cell);
+        }
+        listView.adapter.update(true);
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
     }
 }

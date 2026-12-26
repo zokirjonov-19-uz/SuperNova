@@ -5304,7 +5304,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public TLRPC.UserFull getUserFull(long uid) {
-        return fullUsers.get(uid);
+        TLRPC.UserFull uf = fullUsers.get(uid);
+        if (uf != null) {
+            org.telegram.messenger.supernova.SuperNovaConfig.applyUserFullVisuals(uf);
+        }
+        return uf;
     }
 
     public TLRPC.ChatFull getChatFull(long chatId) {

@@ -7065,7 +7065,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                             sample_attributes = null;
                             rolling = false;
                             if (res != null && res.gift != null) {
-                                TL_stars.SavedStarGift upgraded = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, getDialogId());
+                                long ownerUid = getDialogId() == 0 ? myUid : getDialogId();
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(ownerUid, res.gift);
+                                TL_stars.SavedStarGift upgraded = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, ownerUid);
                                 if (upgraded != null) {
                                     savedStarGift = upgraded;
                                     set(savedStarGift, giftsList);

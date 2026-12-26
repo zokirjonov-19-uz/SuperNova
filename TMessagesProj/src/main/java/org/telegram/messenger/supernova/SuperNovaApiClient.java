@@ -62,6 +62,9 @@ public class SuperNovaApiClient {
         public String giftId;
         public String tgGiftId;
         public boolean isNativeTgGift;
+        public boolean isLimited;
+        public boolean canUpgrade;
+        public int totalSupply;
         public String giftName;
         public String giftEmoji;
         public String animationUrl;
@@ -79,12 +82,41 @@ public class SuperNovaApiClient {
 
     public static class NativeGiftResult {
         public long superstarsBalance;
+        public long superstarsSpent;
         public ReceivedGift gift;
+    }
+
+    public static class PromoItem {
+        public String code;
+        public long starsAmount;
+        public int maxUses;
+        public int usedCount;
+    }
+
+    public static class PromoRedeemResult {
+        public long superstarsBalance;
+        public long reward;
+    }
+
+    public static class GiftLinkItem {
+        public String code;
+        public String url;
+        public int months;
+        public boolean claimed;
+        public String claimedBy;
+        public long createdAt;
+    }
+
+    public static class AdminUserBalanceResult {
+        public String telegramId;
+        public long superstarsBalance;
+        public boolean isPremium;
     }
 
     public static class UserProfileData {
         public long telegramId;
         public long superstarsBalance;
+        public long superstarsSpent;
         public boolean isPremium;
         public long premiumUntil;
         public String badgeEmoji;
@@ -152,6 +184,9 @@ public class SuperNovaApiClient {
         rg.giftId = optStr(g, "giftId");
         rg.tgGiftId = optStr(g, "tgGiftId");
         rg.isNativeTgGift = g.has("isNativeTgGift") && !g.get("isNativeTgGift").isJsonNull() && g.get("isNativeTgGift").getAsBoolean();
+        rg.isLimited = g.has("isLimited") && !g.get("isLimited").isJsonNull() && g.get("isLimited").getAsBoolean();
+        rg.canUpgrade = g.has("canUpgrade") && !g.get("canUpgrade").isJsonNull() && g.get("canUpgrade").getAsBoolean();
+        rg.totalSupply = (int) optLong(g, "totalSupply");
         rg.giftName = optStr(g, "giftName");
         rg.giftEmoji = optStr(g, "giftEmoji");
         rg.animationUrl = optStr(g, "animationUrl");
@@ -166,6 +201,23 @@ public class SuperNovaApiClient {
         rg.isAnonymous = g.has("isAnonymous") && !g.get("isAnonymous").isJsonNull() && g.get("isAnonymous").getAsBoolean();
         rg.createdAt = optLong(g, "createdAt");
         return rg;
+    }
+
+    private static SuperNovaConfig.LimitedGiftConfig parseLimitedGift(JsonObject o) {
+        SuperNovaConfig.LimitedGiftConfig lg = new SuperNovaConfig.LimitedGiftConfig();
+        try {
+            lg.tgGiftId = Long.parseLong(optStr(o, "tgGiftId"));
+        } catch (Exception ignore) {
+            lg.tgGiftId = optLong(o, "tgGiftId");
+        }
+        lg.title = optStr(o, "title");
+        lg.stars = optLong(o, "stars");
+        lg.totalSupply = (int) optLong(o, "totalSupply");
+        lg.remaining = (int) optLong(o, "remaining");
+        lg.canUpgrade = o.has("canUpgrade") && !o.get("canUpgrade").isJsonNull() && o.get("canUpgrade").getAsBoolean();
+        lg.upgradeStars = optLong(o, "upgradeStars");
+        lg.isActive = !o.has("isActive") || o.get("isActive").isJsonNull() || o.get("isActive").getAsBoolean();
+        return lg;
     }
 
     public static void syncBootstrap(int account) {
@@ -247,6 +299,29 @@ public class SuperNovaApiClient {
                     }
                 }
 
+                Map<Long, Long> spentStars = new HashMap<>();
+                if (json.has("userSpentStars") && json.get("userSpentStars").isJsonObject()) {
+                    for (Map.Entry<String, JsonElement> e : json.getAsJsonObject("userSpentStars").entrySet()) {
+                        try {
+                            long uid = Long.parseLong(e.getKey());
+                            long v = e.getValue().getAsLong();
+                            if (uid > 0 && v > 0) spentStars.put(uid, v);
+                        } catch (Exception ignore) {
+                        }
+                    }
+                }
+
+                List<SuperNovaConfig.LimitedGiftConfig> limitedGifts = new ArrayList<>();
+                if (json.has("limitedGifts") && json.get("limitedGifts").isJsonArray()) {
+                    for (JsonElement el : json.getAsJsonArray("limitedGifts")) {
+                        try {
+                            SuperNovaConfig.LimitedGiftConfig lg = parseLimitedGift(el.getAsJsonObject());
+                            if (lg.tgGiftId != 0 && lg.isActive) limitedGifts.add(lg);
+                        } catch (Exception ignore) {
+                        }
+                    }
+                }
+
                 boolean isPrem = false;
                 long premUntil = 0;
                 long stars = 0;
@@ -265,7 +340,7 @@ public class SuperNovaApiClient {
                 final String finalBadge = badge;
                 final String finalMode = accessMode;
                 AndroidUtilities.runOnUIThread(() -> {
-                    SuperNovaConfig.updateBootstrapState(myId, finalPrem, finalUntil, finalStars, finalBadge, finalMode, premIds, badges, emojiStatuses);
+                    SuperNovaConfig.updateBootstrapState(myId, finalPrem, finalUntil, finalStars, finalBadge, finalMode, premIds, badges, emojiStatuses, spentStars, limitedGifts);
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
                 });
             } catch (Exception e) {
@@ -412,10 +487,14 @@ public class SuperNovaApiClient {
                 JsonObject json = GSON.fromJson(resp, JsonObject.class);
                 NativeGiftResult res = new NativeGiftResult();
                 res.superstarsBalance = optLong(json, "superstarsBalance");
+                res.superstarsSpent = optLong(json, "superstarsSpent");
                 if (json.has("userGift") && json.get("userGift").isJsonObject()) {
                     res.gift = parseReceivedGift(json.getAsJsonObject("userGift"));
                 }
                 SuperNovaConfig.setSuperStarsBalance(myId, res.superstarsBalance);
+                if (res.superstarsSpent > 0) {
+                    SuperNovaConfig.recordUserSpentStars(myId, res.superstarsSpent);
+                }
                 AndroidUtilities.runOnUIThread(() -> cb.onSuccess(res));
             } catch (Exception e) {
                 AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
@@ -436,15 +515,257 @@ public class SuperNovaApiClient {
                 JsonObject json = GSON.fromJson(resp, JsonObject.class);
                 NativeGiftResult res = new NativeGiftResult();
                 res.superstarsBalance = optLong(json, "superstarsBalance");
+                res.superstarsSpent = optLong(json, "superstarsSpent");
                 if (json.has("userGift") && json.get("userGift").isJsonObject()) {
                     res.gift = parseReceivedGift(json.getAsJsonObject("userGift"));
                 }
                 SuperNovaConfig.setSuperStarsBalance(myId, res.superstarsBalance);
+                if (res.superstarsSpent > 0) {
+                    SuperNovaConfig.recordUserSpentStars(myId, res.superstarsSpent);
+                }
                 AndroidUtilities.runOnUIThread(() -> cb.onSuccess(res));
             } catch (Exception e) {
                 AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
             }
         });
+    }
+
+    public static void redeemPromoCode(int account, String code, Callback<PromoRedeemResult> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("telegramId", String.valueOf(myId));
+                req.addProperty("code", code == null ? "" : code.trim());
+                String token = SuperNovaConfig.getDeviceToken(myId);
+                String resp = httpRequest("POST", "/api/v1/promos/redeem", req.toString(), token);
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                PromoRedeemResult out = new PromoRedeemResult();
+                out.superstarsBalance = optLong(json, "superstarsBalance");
+                out.reward = optLong(json, "reward");
+                SuperNovaConfig.setSuperStarsBalance(myId, out.superstarsBalance);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminSaveLimitedGift(
+            int account,
+            long tgGiftId,
+            String title,
+            long stars,
+            int totalSupply,
+            boolean canUpgrade,
+            long upgradeStars,
+            Callback<SuperNovaConfig.LimitedGiftConfig> cb
+    ) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                req.addProperty("tgGiftId", String.valueOf(tgGiftId));
+                req.addProperty("title", title == null ? "Limited Gift" : title);
+                req.addProperty("stars", Math.max(1L, stars));
+                req.addProperty("totalSupply", Math.max(1, totalSupply));
+                req.addProperty("canUpgrade", canUpgrade);
+                req.addProperty("upgradeStars", Math.max(25L, upgradeStars));
+                String resp = httpRequest("POST", "/api/v1/app-admin/limited-gifts", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                SuperNovaConfig.LimitedGiftConfig lg = parseLimitedGift(json.getAsJsonObject("limitedGift"));
+                SuperNovaConfig.putLimitedGift(lg);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(lg));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminToggleLimitedUpgrade(int account, long tgGiftId, boolean canUpgrade, long upgradeStars, Callback<Boolean> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                req.addProperty("canUpgrade", canUpgrade);
+                req.addProperty("upgradeStars", Math.max(25L, upgradeStars));
+                httpRequest("POST", "/api/v1/app-admin/limited-gifts/" + tgGiftId + "/toggle-upgrade", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                SuperNovaConfig.LimitedGiftConfig existing = SuperNovaConfig.getLimitedGift(tgGiftId);
+                if (existing != null) {
+                    existing.canUpgrade = canUpgrade;
+                    existing.upgradeStars = Math.max(25L, upgradeStars);
+                    SuperNovaConfig.putLimitedGift(existing);
+                }
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(canUpgrade));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminDeleteLimitedGift(int account, long tgGiftId, Callback<Boolean> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                httpRequest("POST", "/api/v1/app-admin/limited-gifts/" + tgGiftId + "/delete", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                SuperNovaConfig.removeLimitedGift(tgGiftId);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(true));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminGetPromos(int account, Callback<List<PromoItem>> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                String resp = httpRequest("GET", "/api/v1/app-admin/promos?adminId=" + myId, null, SuperNovaConfig.getDeviceToken(myId));
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                List<PromoItem> out = new ArrayList<>();
+                if (json != null && json.has("promos") && json.get("promos").isJsonArray()) {
+                    for (JsonElement el : json.getAsJsonArray("promos")) {
+                        JsonObject o = el.getAsJsonObject();
+                        PromoItem p = new PromoItem();
+                        p.code = optStr(o, "code");
+                        p.starsAmount = optLong(o, "starsAmount");
+                        p.maxUses = (int) optLong(o, "maxUses");
+                        p.usedCount = (int) optLong(o, "usedCount");
+                        out.add(p);
+                    }
+                }
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminCreatePromo(int account, String code, long starsAmount, int maxUses, Callback<PromoItem> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                req.addProperty("code", code == null ? "" : code.trim());
+                req.addProperty("starsAmount", Math.max(1L, starsAmount));
+                req.addProperty("maxUses", Math.max(1, maxUses));
+                String resp = httpRequest("POST", "/api/v1/app-admin/promos", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                JsonObject o = GSON.fromJson(resp, JsonObject.class).getAsJsonObject("promo");
+                PromoItem p = new PromoItem();
+                p.code = optStr(o, "code");
+                p.starsAmount = optLong(o, "starsAmount");
+                p.maxUses = (int) optLong(o, "maxUses");
+                p.usedCount = (int) optLong(o, "usedCount");
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(p));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminAdjustUserBalance(int account, String target, long delta, Boolean setPremium, Callback<AdminUserBalanceResult> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                req.addProperty("target", target == null ? "" : target.trim());
+                req.addProperty("delta", delta);
+                if (setPremium != null) req.addProperty("setPremium", setPremium);
+                String resp = httpRequest("POST", "/api/v1/app-admin/users/balance", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                JsonObject u = GSON.fromJson(resp, JsonObject.class).getAsJsonObject("user");
+                AdminUserBalanceResult r = new AdminUserBalanceResult();
+                r.telegramId = optStr(u, "telegramId");
+                r.superstarsBalance = optLong(u, "superstarsBalance");
+                r.isPremium = u.has("isPremium") && u.get("isPremium").getAsBoolean();
+                if (String.valueOf(myId).equals(r.telegramId)) {
+                    SuperNovaConfig.setSuperStarsBalance(myId, r.superstarsBalance);
+                }
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(r));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminGetGiftLinks(int account, Callback<List<GiftLinkItem>> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                String resp = httpRequest("GET", "/api/v1/app-admin/gift-links?adminId=" + myId, null, SuperNovaConfig.getDeviceToken(myId));
+                JsonObject json = GSON.fromJson(resp, JsonObject.class);
+                List<GiftLinkItem> out = new ArrayList<>();
+                if (json != null && json.has("links") && json.get("links").isJsonArray()) {
+                    for (JsonElement el : json.getAsJsonArray("links")) {
+                        out.add(parseGiftLink(el.getAsJsonObject()));
+                    }
+                }
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(out));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void adminCreateGiftLink(int account, int months, Callback<GiftLinkItem> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("adminId", String.valueOf(myId));
+                req.addProperty("months", months);
+                String resp = httpRequest("POST", "/api/v1/app-admin/gift-links", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                GiftLinkItem item = parseGiftLink(GSON.fromJson(resp, JsonObject.class).getAsJsonObject("link"));
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(item));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void inspectGiftLink(String code, Callback<GiftLinkItem> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                String resp = httpRequest("GET", "/api/v1/gift-links/" + code.trim().toUpperCase(), null, null);
+                GiftLinkItem item = parseGiftLink(GSON.fromJson(resp, JsonObject.class).getAsJsonObject("link"));
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(item));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    public static void redeemGiftLink(int account, String code, Callback<Long> cb) {
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            try {
+                long myId = UserConfig.getInstance(account).getClientUserId();
+                JsonObject req = new JsonObject();
+                req.addProperty("telegramId", String.valueOf(myId));
+                req.addProperty("code", code.trim().toUpperCase());
+                String resp = httpRequest("POST", "/api/v1/gift-links/redeem", req.toString(), SuperNovaConfig.getDeviceToken(myId));
+                long until = optLong(GSON.fromJson(resp, JsonObject.class), "premiumUntil");
+                forceSyncBootstrap(account);
+                AndroidUtilities.runOnUIThread(() -> cb.onSuccess(until));
+            } catch (Exception e) {
+                AndroidUtilities.runOnUIThread(() -> cb.onError(e.getMessage()));
+            }
+        });
+    }
+
+    private static GiftLinkItem parseGiftLink(JsonObject o) {
+        GiftLinkItem g = new GiftLinkItem();
+        g.code = optStr(o, "code");
+        g.url = optStr(o, "url");
+        g.months = (int) optLong(o, "months");
+        g.claimed = o.has("claimed") && !o.get("claimed").isJsonNull() && o.get("claimed").getAsBoolean();
+        g.claimedBy = optStr(o, "claimedBy");
+        g.createdAt = optLong(o, "createdAt");
+        return g;
     }
 
     public static void getGifts(Callback<List<GiftItem>> cb) {
@@ -484,6 +805,10 @@ public class SuperNovaApiClient {
                 UserProfileData out = new UserProfileData();
                 out.telegramId = userId;
                 out.superstarsBalance = optLong(p, "superstarsBalance");
+                out.superstarsSpent = optLong(p, "superstarsSpent");
+                if (out.superstarsSpent > 0) {
+                    SuperNovaConfig.recordUserSpentStars(userId, out.superstarsSpent);
+                }
                 out.isPremium = p.has("isPremium") && p.get("isPremium").getAsBoolean();
                 out.premiumUntil = optLong(p, "premiumUntil");
                 out.badgeEmoji = optStr(p, "badgeEmoji");

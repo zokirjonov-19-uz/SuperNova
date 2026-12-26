@@ -633,6 +633,53 @@ public class StarsController {
             return;
         }
 
+        if (!ton) {
+            loading[type] = true;
+            org.telegram.messenger.supernova.SuperNovaApiClient.getTransactions(currentAccount, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.TransactionItem>>() {
+                @Override
+                public void onSuccess(java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.TransactionItem> items) {
+                    loading[ALL_TRANSACTIONS] = false;
+                    loading[INCOMING_TRANSACTIONS] = false;
+                    loading[OUTGOING_TRANSACTIONS] = false;
+                    transactions[ALL_TRANSACTIONS].clear();
+                    transactions[INCOMING_TRANSACTIONS].clear();
+                    transactions[OUTGOING_TRANSACTIONS].clear();
+                    if (items != null) {
+                        for (int i = 0; i < items.size(); i++) {
+                            org.telegram.messenger.supernova.SuperNovaApiClient.TransactionItem it = items.get(i);
+                            TL_stars.StarsTransaction tx = new TL_stars.StarsTransaction();
+                            tx.id = it.id != null ? it.id : ("sn_" + i);
+                            tx.amount = TL_stars.StarsAmount.ofStars(it.amount);
+                            tx.date = it.createdAt > 0 ? (int) (it.createdAt / 1000L) : (int) (System.currentTimeMillis() / 1000L);
+                            tx.title = it.note != null && !it.note.isEmpty() ? it.note : "SuperStars";
+                            tx.description = "SuperNova · Balans: " + it.balanceAfter + " ⭐";
+                            tx.peer = new TL_stars.TL_starsTransactionPeerFragment();
+                            tx.flags |= 8 | 16;
+                            transactions[ALL_TRANSACTIONS].add(tx);
+                            if (it.amount > 0) {
+                                transactions[INCOMING_TRANSACTIONS].add(tx);
+                            } else {
+                                transactions[OUTGOING_TRANSACTIONS].add(tx);
+                            }
+                        }
+                    }
+                    for (int i = 0; i < 3; i++) {
+                        transactionsExist[i] = !transactions[i].isEmpty();
+                        endReached[i] = true;
+                    }
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starTransactionsLoaded);
+                }
+
+                @Override
+                public void onError(String error) {
+                    loading[type] = false;
+                    endReached[type] = true;
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starTransactionsLoaded);
+                }
+            });
+            return;
+        }
+
         loading[type] = true;
 
         TL_stars.TL_payments_getStarsTransactions req = new TL_stars.TL_payments_getStarsTransactions();
@@ -2296,12 +2343,7 @@ public class StarsController {
                 giftsCacheLoaded = true;
                 gifts.clear();
                 gifts.addAll(giftsCached);
-                birthdaySortedGifts.clear();
-                birthdaySortedGifts.addAll(gifts);
-                Collections.sort(birthdaySortedGifts, Comparator.comparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)).thenComparingInt((TL_stars.StarGift a) -> (a.birthday ? -1 : 0)));
-                sortedGifts.clear();
-                sortedGifts.addAll(gifts);
-                Collections.sort(sortedGifts, Comparator.comparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)));
+                org.telegram.messenger.supernova.SuperNovaGiftsBridge.applyAdminLimitedGiftsToCatalog(gifts, sortedGifts, birthdaySortedGifts);
                 giftsHash = hash;
                 giftsRemoteTime = time;
                 giftsLoading = false;
@@ -2320,17 +2362,14 @@ public class StarsController {
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(res.users, res.chats, true, true);
                     gifts.clear();
                     gifts.addAll(res.gifts);
-                    birthdaySortedGifts.clear();
-                    birthdaySortedGifts.addAll(gifts);
-                    Collections.sort(birthdaySortedGifts, Comparator.comparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)).thenComparingInt((TL_stars.StarGift a) -> (a.birthday ? -1 : 0)));
-                    sortedGifts.clear();
-                    sortedGifts.addAll(gifts);
-                    Collections.sort(sortedGifts, Comparator.comparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)));
+                    org.telegram.messenger.supernova.SuperNovaGiftsBridge.applyAdminLimitedGiftsToCatalog(gifts, sortedGifts, birthdaySortedGifts);
                     giftsHash = res.hash;
                     giftsRemoteTime = System.currentTimeMillis();
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starGiftsLoaded);
                     saveStarGiftsCached(res.gifts, giftsHash, giftsRemoteTime);
                 } else if (giftsRemote instanceof TL_stars.TL_starGiftsNotModified) {
+                    org.telegram.messenger.supernova.SuperNovaGiftsBridge.applyAdminLimitedGiftsToCatalog(gifts, sortedGifts, birthdaySortedGifts);
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starGiftsLoaded);
                     saveStarGiftsCached(gifts, giftsHash, giftsRemoteTime = System.currentTimeMillis());
                 }
             });
@@ -2709,18 +2748,48 @@ public class StarsController {
                         balance = TL_stars.StarsAmount.ofStars(res.superstarsBalance);
                         balanceLoaded = true;
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starBalanceUpdated);
+                        if (res.gift != null) {
+                            org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().addSingleProfileGift(targetUid, res.gift);
+                        }
+                        if (gift.limited && gift.availability_remains > 0) {
+                            gift.availability_remains--;
+                            if (gift.availability_remains <= 0) {
+                                gift.sold_out = true;
+                            }
+                        }
+                        org.telegram.messenger.supernova.SuperNovaApiClient.forceSyncBootstrap(currentAccount);
+                        invalidateTransactions(false);
                         invalidateProfileGifts(targetUid);
                         if (targetUid == myUid) {
                             invalidateProfileGifts(0);
+                        }
+                        if (whenDone != null) {
+                            whenDone.run(true, null);
                         }
                         if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
                             LaunchActivity.instance.getFireworksOverlay().start(true);
                         }
                         final BaseFragment fragment = LaunchActivity.getLastFragment();
                         BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
-                        b.createSimpleBulletin(R.raw.star_premium_2, "Hadya SuperStars evaziga yuborildi! (-" + totalCost + " ⭐)").ignoreDetach().show();
-                        if (whenDone != null) {
-                            whenDone.run(true, null);
+                        String targetName = targetUid == myUid ? "Profilingizga" : DialogObject.getShortName(currentAccount, targetUid) + " profiliga";
+                        if (gift.sticker != null) {
+                            b.createEmojiBulletin(gift.sticker, "Hadya muvaffaqiyatli sotib olindi!", targetName + " qo‘shildi (-" + totalCost + " SuperStars)").show(true);
+                        } else {
+                            b.createSimpleBulletin(R.raw.star_premium_2, "Hadya muvaffaqiyatli sotib olindi! (-" + totalCost + " ⭐)").ignoreDetach().show();
+                        }
+                        // If bought for self, show celebratory gift sheet right away
+                        if (targetUid == myUid && res.gift != null && context != null) {
+                            final TL_stars.SavedStarGift saved = org.telegram.messenger.supernova.SuperNovaGiftsBridge.buildSavedStarGift(currentAccount, res.gift, targetUid);
+                            if (saved != null) {
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    try {
+                                        new StarGiftSheet(context, currentAccount, targetUid, resourcesProvider)
+                                                .set(saved, getProfileGiftsList(targetUid))
+                                                .show();
+                                    } catch (Exception ignore) {
+                                    }
+                                }, 260);
+                            }
                         }
                     }
 
@@ -2728,12 +2797,15 @@ public class StarsController {
                     public void onError(String error) {
                         final BaseFragment fragment = LaunchActivity.getLastFragment();
                         BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
+                        String errCode = error != null && error.contains("STARGIFT_USAGE_LIMITED") ? "STARGIFT_USAGE_LIMITED" : error;
                         String msg = error != null && error.contains("insufficient_stars")
                                 ? "SuperStars balansingiz yetarli emas!"
-                                : "Hadya yuborishda xatolik: " + error;
+                                : (error != null && error.contains("STARGIFT_USAGE_LIMITED")
+                                    ? "Bu cheklangan hadya tugab qoldi!"
+                                    : "Hadya yuborishda xatolik: " + error);
                         b.createSimpleBulletin(R.raw.error, msg).ignoreDetach().show();
                         if (whenDone != null) {
-                            whenDone.run(false, error);
+                            whenDone.run(false, errCode);
                         }
                     }
                 }
@@ -3191,15 +3263,17 @@ public class StarsController {
 
     public void invalidateProfileGifts(TLRPC.UserFull userFull) {
         if (userFull == null) return;
+        org.telegram.messenger.supernova.SuperNovaConfig.applyUserFullVisuals(userFull);
         long dialogId = userFull.id;
+        int cachedSnCount = org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getCachedProfileGifts(dialogId).size();
         GiftsList list = getProfileGiftsList(dialogId, false);
-        if (list != null && list.superNovaGiftCount > 0) {
-            int expectedTotal = Math.max(userFull.stargifts_count, list.superNovaGiftCount);
-            if (userFull.stargifts_count < list.totalCount) {
-                userFull.stargifts_count = list.totalCount;
+        int snCount = Math.max(cachedSnCount, list != null ? list.superNovaGiftCount : 0);
+        if (snCount > 0) {
+            if (userFull.stargifts_count < snCount) {
+                userFull.stargifts_count = snCount;
             }
-            if (list.totalCount != userFull.stargifts_count && list.totalCount < expectedTotal) {
-                list.invalidate(false);
+            if (list != null && userFull.stargifts_count < list.totalCount) {
+                userFull.stargifts_count = list.totalCount;
             }
         } else if (list != null && list.totalCount != userFull.stargifts_count) {
             list.invalidate(false);
@@ -3986,11 +4060,19 @@ public class StarsController {
                     final long targetUid = dialogId == 0 ? UserConfig.getInstance(currentAccount).getClientUserId() : dialogId;
                     if (targetUid > 0) {
                         StarsController.getInstance(currentAccount).loadStarGifts();
+                        java.util.List<org.telegram.messenger.supernova.SuperNovaApiClient.ReceivedGift> cached =
+                                org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().getCachedProfileGifts(targetUid);
+                        if (!cached.isEmpty()) {
+                            mergeSuperNovaGifts(cached, targetUid, 0);
+                        }
                         org.telegram.messenger.supernova.SuperNovaApiClient.getUserProfile(targetUid, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.UserProfileData>() {
                             @Override
                             public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.UserProfileData data) {
-                                if (data != null && data.receivedGifts != null && !data.receivedGifts.isEmpty()) {
-                                    mergeSuperNovaGifts(data.receivedGifts, targetUid, 0);
+                                if (data != null && data.receivedGifts != null) {
+                                    org.telegram.messenger.supernova.SuperNovaDatabase.getInstance().saveProfileGifts(targetUid, data.receivedGifts);
+                                    if (!data.receivedGifts.isEmpty()) {
+                                        mergeSuperNovaGifts(data.receivedGifts, targetUid, 0);
+                                    }
                                 }
                             }
 

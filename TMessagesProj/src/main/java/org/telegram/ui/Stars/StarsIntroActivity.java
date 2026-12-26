@@ -368,14 +368,12 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         aboveTitleView = new FrameLayout(context);
         aboveTitleView.setClickable(true);
         iconTextureView = new GLIconTextureView(context, GLIconRenderer.DIALOG_STYLE, Icon3D.TYPE_GOLDEN_STAR);
-        iconTextureView.mRenderer.colorKey1 = Theme.key_starsGradient1;
-        iconTextureView.mRenderer.colorKey2 = Theme.key_starsGradient2;
+        iconTextureView.mRenderer.colorKey1 = Theme.key_premiumGradient2;
+        iconTextureView.mRenderer.colorKey2 = Theme.key_premiumGradient3;
         iconTextureView.mRenderer.updateColors();
         iconTextureView.setStarParticlesView(particlesView);
         aboveTitleView.addView(iconTextureView, LayoutHelper.createFrame(190, 190, Gravity.CENTER, 0, 12, 0, 24));
-        configureHeader(getString(R.string.TelegramStars), AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(R.string.TelegramStarsInfo2), () -> {
-            new ExplainStarsSheet(context).show();
-        }), true), aboveTitleView, null);
+        configureHeader("SuperStars", "SuperNova kosmik valyutasi — hadyalar sotib oling, kolleksiyalarga yuksaltiring va darajangizni oshiring.", aboveTitleView, null);
 
         listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         DefaultItemAnimator itemAnimator = new DefaultItemAnimator();
@@ -406,19 +404,18 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         starBalanceTextView.setGravity(Gravity.CENTER);
         ThemeBind.textColor(starBalanceTextView, Theme.key_windowBackgroundWhiteBlackText, resourceProvider);
 
-        starBalanceIcon = new SpannableStringBuilder("S");
-        final ImageReceiverSpan starBalanceIconSpan = new ImageReceiverSpan(starBalanceTextView, currentAccount, 42);
-        starBalanceIconSpan.imageReceiver.setImageBitmap(new RLottieDrawable(R.raw.star_reaction, dp(42), dp(42)));
-        starBalanceIconSpan.imageReceiver.setAutoRepeat(2);
-        starBalanceIconSpan.enableShadow(false);
-        starBalanceIconSpan.translate(-dp(3), 0);
-        starBalanceIcon.setSpan(starBalanceIconSpan, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        starBalanceIcon = new SpannableStringBuilder("S ");
+        ColoredImageSpan cosmicStarSpan = new ColoredImageSpan(R.drawable.star_small_inner, ColoredImageSpan.ALIGN_CENTER);
+        cosmicStarSpan.recolorDrawable = false;
+        cosmicStarSpan.setScale(1.15f, 1.15f);
+        cosmicStarSpan.translate(-dp(2), dp(1));
+        starBalanceIcon.setSpan(cosmicStarSpan, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         balanceLayout.addView(starBalanceTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 40, Gravity.CENTER, 24, 0, 24, 0));
 
         starBalanceTitleView = new TextView(getContext());
         starBalanceTitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         starBalanceTitleView.setGravity(Gravity.CENTER);
-        starBalanceTitleView.setText(LocaleController.getString(R.string.YourStarsBalance));
+        starBalanceTitleView.setText("SuperStars balansingiz");
         ThemeBind.textColor(starBalanceTitleView, Theme.key_windowBackgroundWhiteGrayText2, resourceProvider);
         balanceLayout.addView(starBalanceTitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 24, 0, 24, 0));
 
@@ -435,14 +432,8 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
         buyButton = new ButtonWithCounterView(getContext(), resourceProvider);
         buyButton.setRound();
-        buyButton.setText("", false);
-        buyButton.setOnClickListener(v -> {
-            if (MessagesController.getInstance(currentAccount).isFrozen()) {
-                AccountFrozenAlert.show(currentAccount);
-                return;
-            }
-            new StarsOptionsSheet(context, resourceProvider).show();
-        });
+        buyButton.setText("Promo kod kiritish", false);
+        buyButton.setOnClickListener(v -> showSuperNovaPromoDialog(context));
         oneButtonsLayout.addView(buyButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL));
 
         twoButtonsLayout = new LinearLayout(getContext()) {
@@ -458,21 +449,19 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         topupButton.setRound();
         SpannableStringBuilder ssb = new SpannableStringBuilder("x  ");
         ssb.setSpan(new ColoredImageSpan(R.drawable.mini_topup, ColoredImageSpan.ALIGN_CENTER), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ssb.append(getString(R.string.StarsTopUp));
+        ssb.append("Promo kod");
         topupButton.setText(ssb, false);
-        topupButton.setOnClickListener(v -> {
-            new StarsOptionsSheet(context, resourceProvider).show();
-        });
+        topupButton.setOnClickListener(v -> showSuperNovaPromoDialog(context));
         twoButtonsLayout.addView(topupButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 1, 0, 0, 8, 0));
 
         withdrawButton = new ButtonWithCounterView(getContext(), resourceProvider);
         withdrawButton.setRound();
         ssb = new SpannableStringBuilder("x  ");
         ssb.setSpan(new ColoredImageSpan(R.drawable.mini_stats, ColoredImageSpan.ALIGN_CENTER), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ssb.append(getString(R.string.StarsStats));
+        ssb.append("Hadya do‘koni");
         withdrawButton.setText(ssb, false);
         withdrawButton.setOnClickListener(v -> {
-            presentFragment(new BotStarsActivity(BotStarsActivity.TYPE_STARS, getUserConfig().getClientUserId()));
+            new GiftSheet(context, currentAccount, getUserConfig().getClientUserId(), null, null).show();
         });
         twoButtonsLayout.addView(withdrawButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 1, 0, 0, 0, 0));
 
@@ -483,11 +472,10 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         SpannableStringBuilder sb2 = new SpannableStringBuilder();
         sb2.append("G  ");
         sb2.setSpan(new ColoredImageSpan(R.drawable.menu_stars_gift), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        sb2.append(LocaleController.getString(R.string.TelegramStarsGift));
+        sb2.append("Hadya sotib olish");
         giftButton.setText(sb2, false);
         giftButton.setOnClickListener(v -> {
-            StarsController.getInstance(currentAccount).getGiftOptions();
-            GiftRecipientSheet.openStars(BirthdayController.getInstance(currentAccount).getState());
+            new GiftSheet(context, currentAccount, getUserConfig().getClientUserId(), null, null).show();
         });
         balanceLayout.addView(giftButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 20, 8, 20, 0));
 
@@ -497,11 +485,50 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
             adapter.update(false);
         }
 
-        BotStarsController.getInstance(currentAccount).preloadStarsStats(getUserConfig().getClientUserId());
-        final TLRPC.TL_payments_starsRevenueStats stats = BotStarsController.getInstance(currentAccount).getStarsRevenueStats(getUserConfig().getClientUserId());
-        updateButtonsLayouts(s.getBalance().amount > 0 && stats != null && stats.status != null && stats.status.overall_revenue.positive(), false);
+        updateButtonsLayouts(false, false);
 
         return fragmentView;
+    }
+
+    private void showSuperNovaPromoDialog(Context context) {
+        if (context == null) return;
+        AlertDialog.Builder b = new AlertDialog.Builder(context, resourceProvider);
+        b.setTitle("Promo kod kiritish");
+        b.setMessage("SuperStars olish uchun admin bergan promo kodni kiriting:");
+        EditTextBoldCursor et = new EditTextBoldCursor(context);
+        et.setHint("Masalan: SUPERNOVA2026");
+        et.setSingleLine(true);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        et.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourceProvider));
+        et.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint, resourceProvider));
+        FrameLayout wrap = new FrameLayout(context);
+        wrap.addView(et, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL, 24, 8, 24, 8));
+        b.setView(wrap);
+        b.setNegativeButton("Bekor qilish", null);
+        b.setPositiveButton("Faollashtirish", (d, w) -> {
+            String code = et.getText() != null ? et.getText().toString().trim() : "";
+            if (code.length() < 3) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.error, "Promo kod juda qisqa").show();
+                return;
+            }
+            org.telegram.messenger.supernova.SuperNovaApiClient.redeemPromoCode(currentAccount, code, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.PromoRedeemResult>() {
+                @Override
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.PromoRedeemResult data) {
+                    updateBalance();
+                    if (fireworksOverlay != null) fireworksOverlay.start(true);
+                    BulletinFactory.of(StarsIntroActivity.this).createSimpleBulletin(R.raw.star_premium_2, "+" + data.reward + " SuperStars hisobingizga qo‘shildi!").show();
+                }
+
+                @Override
+                public void onError(String error) {
+                    String msg = "Promo kod xato yoki muddati tugagan";
+                    if (error != null && error.contains("already_redeemed")) msg = "Bu promo kodni avval ishlatgansiz";
+                    else if (error != null && error.contains("promo_exhausted")) msg = "Bu promo kod limiti tugagan";
+                    BulletinFactory.of(StarsIntroActivity.this).createSimpleBulletin(R.raw.error, msg).show();
+                }
+            });
+        });
+        showDialog(b.create());
     }
 
     private void updateBalance() {
@@ -512,10 +539,8 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         sb.append(formatStarsAmount(s.getBalance(), 0.66f, ' '));
         starBalanceTextView.setText(sb);
 
-        buyButton.setText(LocaleController.getString(s.getBalance().amount > 0 ? R.string.StarsBuyMore : R.string.StarsBuy), true);
-
-        final TLRPC.TL_payments_starsRevenueStats stats = BotStarsController.getInstance(currentAccount).getStarsRevenueStats(getUserConfig().getClientUserId());
-        updateButtonsLayouts(stats != null && stats.status != null && stats.status.overall_revenue.positive(), true);
+        buyButton.setText("Promo kod kiritish", true);
+        updateButtonsLayouts(false, false);
     }
 
     private boolean twoButtons;
@@ -749,9 +774,10 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                 paints = new Paint[type == 2 ? 40 : 20];
                 for (int i = 0; i < paints.length; ++i) {
                     paints[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    final float t = i / (float) Math.max(1, paints.length - 1);
                     final int col = type == 2
-                        ? (i >= 20 ? ColorUtils.blendARGB(0xFFF0A800, 0xFFE08800, (i - 20) / 19f) : i % 5 == 0 ? 0xFFFFF6DC : ColorUtils.blendARGB(0xFFFFD66B, 0xFFFFB13B, i / 19f))
-                        : ColorUtils.blendARGB(0xFFFA5416, 0xFFFFC837, i / (float) (paints.length - 1));
+                        ? (i >= 20 ? ColorUtils.blendARGB(0xFF7C3AED, 0xFF38BDF8, (i - 20) / 19f) : i % 5 == 0 ? 0xFFF5F3FF : ColorUtils.blendARGB(0xFFA855F7, 0xFFEC4899, i / 19f))
+                        : (t < 0.5f ? ColorUtils.blendARGB(0xFF38BDF8, 0xFF8B5CF6, t * 2f) : ColorUtils.blendARGB(0xFF8B5CF6, 0xFFEC4899, (t - 0.5f) * 2f));
                     paints[i].setColorFilter(new PorterDuffColorFilter(col, PorterDuff.Mode.SRC_IN));
                 }
                 drawable.getPaint = i -> paints[i % paints.length];

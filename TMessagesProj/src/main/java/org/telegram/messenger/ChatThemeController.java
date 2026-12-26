@@ -780,6 +780,20 @@ public class ChatThemeController extends BaseController {
             result.add(0, EmojiThemes.createChatThemesDefault(currentAccount));
         }
 
+        // SuperNova: add official SuperNova Cosmic theme (🌌) right next to Default
+        boolean hasSuperNova = false;
+        for (int i = 0; i < result.size(); i++) {
+            EmojiThemes t = result.get(i);
+            if (t != null && "\uD83C\uDF0C".equals(t.getEmoticon())) {
+                hasSuperNova = true;
+                break;
+            }
+        }
+        if (!hasSuperNova) {
+            int insertIdx = (!result.isEmpty() && result.get(0).showAsDefaultStub) ? 1 : 0;
+            result.add(insertIdx, EmojiThemes.createSuperNovaTheme(currentAccount));
+        }
+
         for (EmojiThemes theme : result) {
             theme.initColors();
         }

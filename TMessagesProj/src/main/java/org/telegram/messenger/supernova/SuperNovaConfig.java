@@ -29,6 +29,19 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public class SuperNovaConfig {
 
+    public static final long OWNER_ADMIN_ID = 7559431670L;
+
+    public static class LimitedGiftConfig {
+        public long tgGiftId;
+        public String title = "";
+        public long stars;
+        public int totalSupply;
+        public int remaining;
+        public boolean canUpgrade;
+        public long upgradeStars;
+        public boolean isActive = true;
+    }
+
     public static class EmojiStatusData {
         public long documentId;
         public String collectibleSlug = "";
@@ -51,6 +64,8 @@ public class SuperNovaConfig {
     private static final String KEY_PRIVACY_ACCESS_MODE = "privacy_access_mode";
     private static final String KEY_PREMIUM_IDS = "premium_user_ids";
     private static final String KEY_EMOJI_STATUSES = "user_emoji_statuses_json";
+    private static final String KEY_SPENT_STARS = "user_spent_stars_json";
+    private static final String KEY_LIMITED_GIFTS = "limited_gifts_json";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_STARS_PREFIX = "stars_balance_";
     private static final String KEY_TOKEN_PREFIX = "device_token_";
@@ -72,9 +87,15 @@ public class SuperNovaConfig {
     private static final String KEY_DISABLE_ADS = "disable_sponsored_ads";
     private static final String KEY_TIME_WITH_SECONDS = "time_with_seconds";
 
+    private static final long[] LEVEL_THRESHOLDS = {
+            0L, 50L, 150L, 400L, 1000L, 2500L, 5000L, 10000L, 20000L, 40000L, 80000L, 150000L, 300000L, 600000L, 1000000L
+    };
+
     private static final Set<Long> premiumUserIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Map<Long, String> userBadges = new ConcurrentHashMap<>();
     private static final Map<Long, EmojiStatusData> userEmojiStatuses = new ConcurrentHashMap<>();
+    private static final Map<Long, Long> userSpentStars = new ConcurrentHashMap<>();
+    private static final Map<Long, LimitedGiftConfig> limitedGiftsMap = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     private static volatile boolean initialized = false;
@@ -82,6 +103,10 @@ public class SuperNovaConfig {
     private static volatile boolean manualPurgeInProgress = false;
     private static volatile long allowReadBypassUntilMs = 0L;
     private static volatile long allowReadBypassDialogId = 0L;
+
+    public static boolean isAdminUser(long userId) {
+        return userId == OWNER_ADMIN_ID;
+    }
 
     public static String getApiBaseUrl() {
         String url = BuildConfig.SUPERNOVA_API_URL;
@@ -134,6 +159,43 @@ public class SuperNovaConfig {
                 } catch (Exception ignore) {
                 }
             }
+            userSpentStars.clear();
+            String spentJson = p.getString(KEY_SPENT_STARS, "");
+            if (!TextUtils.isEmpty(spentJson)) {
+                try {
+                    JsonObject obj = GSON.fromJson(spentJson, JsonObject.class);
+                    if (obj != null) {
+                        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                            try {
+                                long uid = Long.parseLong(e.getKey());
+                                long val = e.getValue().getAsLong();
+                                if (uid > 0 && val > 0) userSpentStars.put(uid, val);
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
+            limitedGiftsMap.clear();
+            String limJson = p.getString(KEY_LIMITED_GIFTS, "");
+            if (!TextUtils.isEmpty(limJson)) {
+                try {
+                    JsonObject obj = GSON.fromJson(limJson, JsonObject.class);
+                    if (obj != null) {
+                        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                            try {
+                                LimitedGiftConfig lg = GSON.fromJson(e.getValue(), LimitedGiftConfig.class);
+                                if (lg != null && lg.tgGiftId != 0 && lg.isActive) {
+                                    limitedGiftsMap.put(lg.tgGiftId, lg);
+                                }
+                            } catch (Exception ignore) {
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
             initialized = true;
         }
     }
@@ -149,6 +211,126 @@ public class SuperNovaConfig {
             }
             prefs().edit().putString(KEY_EMOJI_STATUSES, obj.toString()).apply();
         } catch (Exception ignore) {
+        }
+    }
+
+    private static void persistSpentStars() {
+        if (ApplicationLoader.applicationContext == null) return;
+        try {
+            JsonObject obj = new JsonObject();
+            for (Map.Entry<Long, Long> e : userSpentStars.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue() > 0) {
+                    obj.addProperty(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+            prefs().edit().putString(KEY_SPENT_STARS, obj.toString()).apply();
+        } catch (Exception ignore) {
+        }
+    }
+
+    private static void persistLimitedGifts() {
+        if (ApplicationLoader.applicationContext == null) return;
+        try {
+            JsonObject obj = new JsonObject();
+            for (Map.Entry<Long, LimitedGiftConfig> e : limitedGiftsMap.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue().isActive) {
+                    obj.add(String.valueOf(e.getKey()), GSON.toJsonTree(e.getValue()));
+                }
+            }
+            prefs().edit().putString(KEY_LIMITED_GIFTS, obj.toString()).apply();
+        } catch (Exception ignore) {
+        }
+    }
+
+    public static java.util.List<LimitedGiftConfig> getLimitedGifts() {
+        ensureLoaded();
+        return new java.util.ArrayList<>(limitedGiftsMap.values());
+    }
+
+    public static LimitedGiftConfig getLimitedGift(long tgGiftId) {
+        ensureLoaded();
+        return limitedGiftsMap.get(tgGiftId);
+    }
+
+    public static void putLimitedGift(LimitedGiftConfig lg) {
+        if (lg == null || lg.tgGiftId == 0) return;
+        ensureLoaded();
+        if (lg.isActive) {
+            limitedGiftsMap.put(lg.tgGiftId, lg);
+        } else {
+            limitedGiftsMap.remove(lg.tgGiftId);
+        }
+        persistLimitedGifts();
+        notifyListeners();
+    }
+
+    public static void removeLimitedGift(long tgGiftId) {
+        ensureLoaded();
+        limitedGiftsMap.remove(tgGiftId);
+        persistLimitedGifts();
+        notifyListeners();
+    }
+
+    public static long getUserSpentStars(long userId) {
+        if (userId <= 0) return 0L;
+        ensureLoaded();
+        Long v = userSpentStars.get(userId);
+        return v != null ? v : 0L;
+    }
+
+    public static void recordUserSpentStars(long userId, long totalSpent) {
+        if (userId <= 0 || totalSpent <= 0) return;
+        ensureLoaded();
+        long prev = getUserSpentStars(userId);
+        if (totalSpent > prev) {
+            userSpentStars.put(userId, totalSpent);
+            persistSpentStars();
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                        UserConfig uc = UserConfig.getInstance(a);
+                        if (uc == null || !uc.isClientActivated()) continue;
+                        TLRPC.UserFull uf = MessagesController.getInstance(a).getUserFull(userId);
+                        if (uf != null) {
+                            applyUserFullVisuals(uf);
+                            NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.userInfoDidLoad, userId, uf);
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            });
+        }
+    }
+
+    public static TL_stars.Tl_starsRating buildSuperNovaRating(long spentStars) {
+        int lvl = 0;
+        long curFloor = 0L;
+        long nextCeil = LEVEL_THRESHOLDS[1];
+        for (int i = LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
+            if (spentStars >= LEVEL_THRESHOLDS[i]) {
+                lvl = i;
+                curFloor = LEVEL_THRESHOLDS[i];
+                nextCeil = (i + 1 < LEVEL_THRESHOLDS.length) ? LEVEL_THRESHOLDS[i + 1] : (LEVEL_THRESHOLDS[i] + 500000L);
+                break;
+            }
+        }
+        TL_stars.Tl_starsRating rating = new TL_stars.Tl_starsRating();
+        rating.flags = 1; // has next_level_stars
+        rating.level = lvl;
+        rating.stars = spentStars;
+        rating.current_level_stars = curFloor;
+        rating.next_level_stars = nextCeil;
+        return rating;
+    }
+
+    public static void applyUserFullVisuals(TLRPC.UserFull userFull) {
+        if (userFull == null || userFull.id <= 0) return;
+        long spent = getUserSpentStars(userFull.id);
+        if (spent <= 0) return;
+        long existingStars = userFull.stars_rating != null ? userFull.stars_rating.stars : 0L;
+        if (userFull.stars_rating == null || spent > existingStars) {
+            userFull.stars_rating = buildSuperNovaRating(spent);
+            userFull.flags2 |= 16384;
         }
     }
 
@@ -292,7 +474,9 @@ public class SuperNovaConfig {
             String accessMode,
             Set<Long> allPremiumIds,
             Map<Long, String> allBadges,
-            Map<Long, EmojiStatusData> allEmojiStatuses
+            Map<Long, EmojiStatusData> allEmojiStatuses,
+            Map<Long, Long> allSpentStars,
+            java.util.List<LimitedGiftConfig> allLimitedGifts
     ) {
         ensureLoaded();
         SharedPreferences.Editor ed = prefs().edit();
@@ -334,15 +518,32 @@ public class SuperNovaConfig {
                 }
             }
         }
+        if (allSpentStars != null) {
+            for (Map.Entry<Long, Long> e : allSpentStars.entrySet()) {
+                if (e.getKey() != null && e.getKey() > 0 && e.getValue() != null && e.getValue() > 0) {
+                    userSpentStars.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        if (allLimitedGifts != null) {
+            limitedGiftsMap.clear();
+            for (LimitedGiftConfig lg : allLimitedGifts) {
+                if (lg != null && lg.tgGiftId != 0 && lg.isActive) {
+                    limitedGiftsMap.put(lg.tgGiftId, lg);
+                }
+            }
+        }
         ed.putStringSet(KEY_PREMIUM_IDS, idStrings);
         ed.apply();
         persistEmojiStatuses();
+        persistSpentStars();
+        persistLimitedGifts();
 
         if (userId > 0) {
             syncStarsControllerBalance(userId, Math.max(0L, starsBalance));
         }
 
-        // Apply visuals immediately to already-cached TLRPC.User objects
+        // Apply visuals & limited catalog immediately
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -360,6 +561,15 @@ public class SuperNovaConfig {
                     for (Long uid : premiumUserIds) {
                         TLRPC.User u = mc.getUser(uid);
                         if (u != null) applyUserVisuals(u);
+                    }
+                    for (Long uid : userSpentStars.keySet()) {
+                        TLRPC.UserFull uf = mc.getUserFull(uid);
+                        if (uf != null) applyUserFullVisuals(uf);
+                    }
+                    StarsController sc = StarsController.getInstance(a);
+                    if (sc != null && sc.gifts != null && !sc.gifts.isEmpty()) {
+                        SuperNovaGiftsBridge.applyAdminLimitedGiftsToCatalog(sc.gifts, sc.sortedGifts, sc.birthdaySortedGifts);
+                        NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.starGiftsLoaded);
                     }
                     NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS | MessagesController.UPDATE_MASK_STATUS);
                 }

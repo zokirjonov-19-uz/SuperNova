@@ -33,6 +33,54 @@ public class GiftInfoBottomSheet extends BottomSheetWithRecyclerListView {
             return;
         }
         final AtomicBoolean isCanceled = new AtomicBoolean(false);
+        if (slug != null && slug.toUpperCase().startsWith("SN") && slug.length() == 14) {
+            if (progress != null) {
+                progress.init();
+                progress.onCancel(() -> isCanceled.set(true));
+            }
+            org.telegram.messenger.supernova.SuperNovaApiClient.inspectGiftLink(slug, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<org.telegram.messenger.supernova.SuperNovaApiClient.GiftLinkItem>() {
+                @Override
+                public void onSuccess(org.telegram.messenger.supernova.SuperNovaApiClient.GiftLinkItem link) {
+                    if (progress != null) progress.end();
+                    if (isCanceled.get() || fragment == null || fragment.getParentActivity() == null) return;
+                    org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider());
+                    b.setTitle("👑 SuperNova App Premium hadyasi");
+                    if (link.claimed) {
+                        b.setMessage("Bu " + link.months + " oylik Premium hadya havolasi allaqachon faollashtirilgan.");
+                        b.setPositiveButton("Yopish", null);
+                    } else {
+                        b.setMessage("Sizga " + link.months + " oylik SuperNova App Premium hadya qilindi!\n\nBarcha premium emojilar, profil statuslari va Ghost/Anti-Delete imkoniyatlarini ochish uchun faollashtiring.");
+                        b.setNegativeButton("Keyinroq", null);
+                        b.setPositiveButton("Premium’ni faollashtirish", (d, w) -> {
+                            org.telegram.messenger.supernova.SuperNovaApiClient.redeemGiftLink(fragment.getCurrentAccount(), slug, new org.telegram.messenger.supernova.SuperNovaApiClient.Callback<Long>() {
+                                @Override
+                                public void onSuccess(Long until) {
+                                    if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
+                                        LaunchActivity.instance.getFireworksOverlay().start(true);
+                                    }
+                                    org.telegram.ui.Components.BulletinFactory.of(fragment).createSimpleBulletin(R.raw.star_premium_2, "👑 " + link.months + " oylik SuperNova App Premium faollashtirildi!").show();
+                                }
+
+                                @Override
+                                public void onError(String err) {
+                                    org.telegram.ui.Components.BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Faollashtirishda xatolik: " + err).show();
+                                }
+                            });
+                        });
+                    }
+                    fragment.showDialog(b.create());
+                }
+
+                @Override
+                public void onError(String error) {
+                    if (progress != null) progress.end();
+                    if (fragment != null) {
+                        org.telegram.ui.Components.BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "SuperNova hadya havolasi topilmadi").show();
+                    }
+                }
+            });
+            return;
+        }
         if (progress != null) {
             progress.init();
             progress.onCancel(() -> isCanceled.set(true));

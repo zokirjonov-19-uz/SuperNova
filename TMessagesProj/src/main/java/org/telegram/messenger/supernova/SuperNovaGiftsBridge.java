@@ -7,6 +7,9 @@ import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.Stars.StarsController;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -91,33 +94,83 @@ public class SuperNovaGiftsBridge {
         return 25L;
     }
 
-    private static TL_stars.StarGift resolveCatalogGift(int account, String tgGiftIdStr) {
-        StarsController sc = StarsController.getInstance(account);
-        long tgId = 0L;
-        if (!TextUtils.isEmpty(tgGiftIdStr)) {
-            try {
-                tgId = Long.parseLong(tgGiftIdStr);
-            } catch (Exception ignore) {
+    /**
+     * Applies Admin-published Limited Gifts to Telegram's native Gift Store catalog,
+     * and enforces the rule that unlimited gifts NEVER show an Upgrade option.
+     */
+    public static void applyAdminLimitedGiftsToCatalog(
+            ArrayList<TL_stars.StarGift> gifts,
+            ArrayList<TL_stars.StarGift> sortedGifts,
+            ArrayList<TL_stars.StarGift> birthdaySortedGifts
+    ) {
+        if (gifts == null || gifts.isEmpty()) return;
+        List<SuperNovaConfig.LimitedGiftConfig> adminLimited = SuperNovaConfig.getLimitedGifts();
+        Map<Long, SuperNovaConfig.LimitedGiftConfig> byId = new ConcurrentHashMap<>();
+        for (SuperNovaConfig.LimitedGiftConfig lg : adminLimited) {
+            if (lg != null && lg.isActive && lg.tgGiftId != 0) {
+                byId.put(lg.tgGiftId, lg);
             }
         }
-        if (tgId != 0L) {
-            TL_stars.StarGift found = sc.getStarGift(tgId);
-            if (found != null && found.sticker != null) {
-                return found;
-            }
-        }
-        sc.loadStarGifts();
-        if (sc.gifts != null && !sc.gifts.isEmpty()) {
-            int idx = tgId != 0L ? (int) (Math.abs(tgId) % sc.gifts.size()) : 0;
-            TL_stars.StarGift g = sc.gifts.get(idx);
-            if (g != null && g.sticker != null) {
-                return g;
-            }
-            for (int i = 0; i < sc.gifts.size(); i++) {
-                if (sc.gifts.get(i) != null && sc.gifts.get(i).sticker != null) {
-                    return sc.gifts.get(i);
+
+        for (int i = 0; i < gifts.size(); i++) {
+            TL_stars.StarGift g = gifts.get(i);
+            if (g == null) continue;
+            SuperNovaConfig.LimitedGiftConfig lim = byId.get(g.id);
+            if (lim != null) {
+                g.limited = true;
+                g.sold_out = lim.remaining <= 0;
+                g.availability_total = Math.max(1, lim.totalSupply);
+                g.availability_remains = Math.max(0, lim.remaining);
+                g.availability_resale = 0;
+                g.stars = Math.max(1L, lim.stars);
+                g.can_upgrade = lim.canUpgrade;
+                g.upgrade_stars = lim.canUpgrade ? Math.max(25L, lim.upgradeStars) : 0L;
+                g.flags |= 1; // limited
+                if (g.sold_out) g.flags |= 2;
+                else g.flags &= ~2;
+                if (g.can_upgrade) g.flags |= 8;
+                else g.flags &= ~8;
+                if (!TextUtils.isEmpty(lim.title)) {
+                    g.title = lim.title;
                 }
+            } else if (!g.limited) {
+                // Unlimited gifts remain available for sale forever, without Upgrade
+                g.can_upgrade = false;
+                g.upgrade_stars = 0L;
+                g.flags &= ~8;
             }
+        }
+
+        if (sortedGifts != null) {
+            sortedGifts.clear();
+            sortedGifts.addAll(gifts);
+            Collections.sort(sortedGifts, Comparator
+                    .comparingInt((TL_stars.StarGift a) -> (byId.containsKey(a.id) && !a.sold_out ? 0 : 1))
+                    .thenComparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0)));
+        }
+        if (birthdaySortedGifts != null) {
+            birthdaySortedGifts.clear();
+            birthdaySortedGifts.addAll(gifts);
+            Collections.sort(birthdaySortedGifts, Comparator
+                    .comparingInt((TL_stars.StarGift a) -> (byId.containsKey(a.id) && !a.sold_out ? 0 : 1))
+                    .thenComparingInt((TL_stars.StarGift a) -> (a.sold_out ? 1 : 0))
+                    .thenComparingInt((TL_stars.StarGift a) -> (a.birthday ? -1 : 0)));
+        }
+    }
+
+    private static TL_stars.StarGift resolveCatalogGift(int account, String tgGiftIdStr) {
+        if (TextUtils.isEmpty(tgGiftIdStr)) return null;
+        long tgId;
+        try {
+            tgId = Long.parseLong(tgGiftIdStr);
+        } catch (Exception e) {
+            return null;
+        }
+        if (tgId == 0L) return null;
+        StarsController sc = StarsController.getInstance(account);
+        TL_stars.StarGift found = sc.getStarGift(tgId);
+        if (found != null && found.sticker != null) {
+            return found;
         }
         return null;
     }
@@ -142,7 +195,7 @@ public class SuperNovaGiftsBridge {
     }
 
     public static TL_stars.SavedStarGift buildSavedStarGift(int account, SuperNovaApiClient.ReceivedGift rg, long profileOwnerId) {
-        if (rg == null || TextUtils.isEmpty(rg.id)) return null;
+        if (rg == null || TextUtils.isEmpty(rg.id) || TextUtils.isEmpty(rg.tgGiftId)) return null;
         TL_stars.StarGift catalogGift = resolveCatalogGift(account, rg.tgGiftId);
         if (catalogGift == null || catalogGift.sticker == null) {
             return null;
@@ -159,7 +212,8 @@ public class SuperNovaGiftsBridge {
         saved.date = rg.createdAt > 0 ? (int) (rg.createdAt / 1000L) : (int) (System.currentTimeMillis() / 1000L);
         saved.name_hidden = rg.isAnonymous;
         saved.unsaved = rg.unsaved;
-        saved.convert_stars = Math.max(1L, rg.pricePaid > 0 ? (rg.pricePaid * 85L) / 100L : 10L);
+        long exactStars = rg.pricePaid > 0 ? rg.pricePaid : Math.max(15L, catalogGift.stars);
+        saved.convert_stars = Math.max(1L, (exactStars * 85L) / 100L);
         saved.prepaid_upgrade_hash = null;
 
         if (!rg.isAnonymous && !TextUtils.isEmpty(rg.senderId)) {
@@ -183,6 +237,11 @@ public class SuperNovaGiftsBridge {
 
         String title = !TextUtils.isEmpty(rg.giftName) ? rg.giftName : (!TextUtils.isEmpty(catalogGift.title) ? catalogGift.title : "SuperNova Gift");
 
+        // Dynamic limited check: also consult current Admin limited config (in case Admin unlocked upgrade later!)
+        SuperNovaConfig.LimitedGiftConfig liveLim = SuperNovaConfig.getLimitedGift(catalogGift.id);
+        boolean isLim = rg.isLimited || liveLim != null;
+        boolean allowUpgrade = isLim && !rg.isUpgraded && (rg.canUpgrade || (liveLim != null && liveLim.canUpgrade));
+
         if (rg.isUpgraded) {
             saved.can_upgrade = false;
             saved.upgrade_stars = 0;
@@ -193,8 +252,8 @@ public class SuperNovaGiftsBridge {
             unique.title = title;
             unique.num = Math.max(1, rg.upgradeNum);
             unique.slug = "SuperNova-" + unique.num;
-            unique.availability_issued = Math.max(unique.num, 100);
-            unique.availability_total = 10000;
+            unique.availability_issued = Math.max(unique.num, 1);
+            unique.availability_total = Math.max(unique.num, rg.totalSupply > 0 ? rg.totalSupply : (liveLim != null ? liveLim.totalSupply : 100));
             unique.flags |= 1; // has owner_id
 
             long ownerUid = profileOwnerId;
@@ -222,19 +281,29 @@ public class SuperNovaGiftsBridge {
             unique.attributes.add(backdrop);
             saved.gift = unique;
         } else {
-            saved.can_upgrade = true;
-            saved.upgrade_stars = 0; // triggers paid upgrade form in openUpgrade()
-            saved.flags |= 1024; // can_upgrade
+            saved.can_upgrade = allowUpgrade;
+            saved.upgrade_stars = 0;
+            if (allowUpgrade) {
+                saved.flags |= 1024; // can_upgrade
+            }
 
             TL_stars.TL_starGift regular = new TL_stars.TL_starGift();
             regular.id = catalogGift.id;
             regular.sticker = catalogGift.sticker;
-            regular.stars = rg.pricePaid > 0 ? rg.pricePaid : Math.max(15L, catalogGift.stars);
+            regular.stars = exactStars;
             regular.convert_stars = saved.convert_stars;
-            regular.can_upgrade = true;
-            regular.upgrade_stars = rg.upgradeStars > 0 ? rg.upgradeStars : 25L;
+            regular.limited = isLim;
+            if (isLim) {
+                regular.flags |= 1;
+                regular.availability_total = Math.max(1, rg.totalSupply > 0 ? rg.totalSupply : (liveLim != null ? liveLim.totalSupply : 100));
+                regular.availability_remains = liveLim != null ? Math.max(0, liveLim.remaining) : 0;
+            }
+            regular.can_upgrade = allowUpgrade;
+            regular.upgrade_stars = allowUpgrade ? (rg.upgradeStars > 0 ? rg.upgradeStars : (liveLim != null ? liveLim.upgradeStars : 25L)) : 0L;
+            if (allowUpgrade) {
+                regular.flags |= 8;
+            }
             regular.title = title;
-            regular.flags |= 8; // can_upgrade
             saved.gift = regular;
         }
 
