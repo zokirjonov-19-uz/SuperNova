@@ -12351,6 +12351,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 photoBig = user.photo.photo_big;
             }
             avatarDrawable.setInfo(currentAccount, user);
+            org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(user);
             final TLRPC.EmojiStatus emojiStatus = getMessagesController().isSuspiciousPeer(user.id) ? null : user.emoji_status;
 
             final MessagesController.PeerColor wasPeerColor = peerColor;

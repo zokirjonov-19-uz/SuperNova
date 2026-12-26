@@ -4375,19 +4375,26 @@ public class StarsController {
                 act.gift = giftObj;
                 act.transferred = isTransfer;
                 act.saved_id = savedId;
-                act.flags |= 8; // saved_id
-                if (isTransfer) act.flags |= 2;
+                act.flags |= TLObject.FLAG_3; // saved_id
+                if (isTransfer) act.flags |= TLObject.FLAG_1;
                 msg.action = act;
             } else {
                 TLRPC.TL_messageActionStarGift act = new TLRPC.TL_messageActionStarGift();
                 act.gift = giftObj;
                 act.name_hidden = anonymous;
+                act.convert_stars = Math.max(1L, (Math.max(15L, giftObj.stars) * 85L) / 100L);
+                act.flags |= TLObject.FLAG_4; // convert_stars
+                act.from_id = MessagesController.getInstance(currentAccount).getPeer(myUid);
+                act.flags |= TLObject.FLAG_11; // from_id
+                act.peer = MessagesController.getInstance(currentAccount).getPeer(targetDialogId);
                 act.saved_id = savedId;
-                act.flags |= 2048; // saved_id
-                if (anonymous) act.flags |= 1;
+                act.flags |= TLObject.FLAG_12; // peer + saved_id
+                act.to_id = MessagesController.getInstance(currentAccount).getPeer(targetDialogId);
+                act.flags |= TLObject.FLAG_18; // to_id
+                if (anonymous) act.flags |= TLObject.FLAG_0;
                 if (messageText != null && !TextUtils.isEmpty(messageText.text)) {
                     act.message = messageText;
-                    act.flags |= 4;
+                    act.flags |= TLObject.FLAG_1; // message
                 }
                 msg.action = act;
             }

@@ -39,18 +39,19 @@ public class ReelsActivity extends BaseFragment implements MainTabsActivity.TabF
         rootLayout.setBackgroundColor(Color.BLACK);
 
         webContainer = new FrameLayout(context);
+        webContainer.setBackgroundColor(Color.BLACK);
         FrameLayout.LayoutParams webLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         );
         webLp.topMargin = AndroidUtilities.statusBarHeight;
-        webLp.bottomMargin = AndroidUtilities.navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT + 8);
+        webLp.bottomMargin = AndroidUtilities.navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT);
         rootLayout.addView(webContainer, webLp);
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
             Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             int topPx = Math.max(sys.top, AndroidUtilities.statusBarHeight);
-            int botPx = Math.max(sys.bottom, AndroidUtilities.navigationBarHeight) + dp(DialogsActivity.MAIN_TABS_HEIGHT + 8);
+            int botPx = Math.max(sys.bottom, AndroidUtilities.navigationBarHeight) + dp(DialogsActivity.MAIN_TABS_HEIGHT);
             FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
             if (wlp.topMargin != topPx || wlp.bottomMargin != botPx) {
                 wlp.topMargin = topPx;

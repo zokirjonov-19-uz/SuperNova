@@ -221,7 +221,7 @@ public class SharedConfig {
     public static byte[] pushAuthKeyId;
     public static boolean forceForumTabs;
     /** The profile's redesign: its colours on the whole screen, the gifts as bubbles; read by each new profile screen. */
-    public static boolean profileNewDesign = false;
+    public static boolean profileNewDesign = true;
     public static boolean frameMetricsEnabled;
 
     public static String directShareHash;
@@ -616,7 +616,7 @@ public class SharedConfig {
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
             useSystemBoldFont = preferences.getBoolean("useSystemBoldFont", false);
             forceForumTabs = preferences.getBoolean("forceForumTabs", false);
-            profileNewDesign = preferences.getBoolean("profileNewDesign", false);
+            profileNewDesign = preferences.getBoolean("profileNewDesign", true);
             frameMetricsEnabled = preferences.getBoolean("frameMetricsEnabled", false);
             if (useSystemBoldFont) {
                 AndroidUtilities.mediumTypeface = null;

@@ -90,7 +90,32 @@ public class SuperNovaConfig {
     private static final String KEY_TIME_WITH_SECONDS = "time_with_seconds";
 
     private static final long[] LEVEL_THRESHOLDS = {
-            0L, 50L, 150L, 400L, 1000L, 2500L, 5000L, 10000L, 20000L, 40000L, 80000L, 150000L, 300000L, 600000L, 1000000L
+            0L,       // Level 1 (0 - 4,999 -> Level 2 at 5,000)
+            5000L,    // Level 2
+            12000L,   // Level 3
+            19000L,   // Level 4
+            27000L,   // Level 5
+            36000L,   // Level 6
+            46000L,   // Level 7
+            57000L,   // Level 8
+            68000L,   // Level 9
+            81000L,   // Level 10
+            94000L,   // Level 11
+            107000L,  // Level 12
+            120000L,  // Level 13
+            133000L,  // Level 14
+            146000L,  // Level 15
+            160000L,  // Level 16
+            175000L,  // Level 17
+            190000L,  // Level 18
+            210000L,  // Level 19
+            230000L,  // Level 20
+            250000L,  // Level 21
+            300000L,  // Level 22
+            400000L,  // Level 23
+            500000L,  // Level 24
+            750000L,  // Level 25
+            1000000L  // Level 26
     };
 
     private static final Set<Long> premiumUserIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -438,7 +463,7 @@ public class SuperNovaConfig {
         }
         EmojiStatusData d = userEmojiStatuses.get(user.id);
         if (d != null && d.documentId != 0) {
-            boolean hasCollectible = !TextUtils.isEmpty(d.collectibleSlug);
+            boolean hasCollectible = !TextUtils.isEmpty(d.collectibleSlug) || d.centerColor != 0 || d.edgeColor != 0;
             boolean emptyOrPlain = user.emoji_status == null || user.emoji_status instanceof TLRPC.TL_emojiStatusEmpty;
             // Always apply collectible gift status (so profile backdrop & floating symbol pattern persist and never turn into plain emoji)
             if (hasCollectible || emptyOrPlain) {
@@ -447,7 +472,7 @@ public class SuperNovaConfig {
                     c.collectible_id = d.collectibleId != 0 ? d.collectibleId : d.documentId;
                     c.document_id = d.documentId;
                     c.pattern_document_id = d.patternDocumentId;
-                    c.slug = d.collectibleSlug;
+                    c.slug = !TextUtils.isEmpty(d.collectibleSlug) ? d.collectibleSlug : ("SuperNova-" + d.documentId);
                     c.title = TextUtils.isEmpty(d.collectibleTitle) ? "SuperNova" : d.collectibleTitle;
                     c.center_color = d.centerColor != 0 ? d.centerColor : 0x7C3AED;
                     c.edge_color = d.edgeColor != 0 ? d.edgeColor : 0x312E81;

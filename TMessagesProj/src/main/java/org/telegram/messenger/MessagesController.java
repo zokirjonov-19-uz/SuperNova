@@ -2465,7 +2465,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (new_emoji_status instanceof TLRPC.TL_emojiStatusCollectible) {
                     TLRPC.TL_emojiStatusCollectible c = (TLRPC.TL_emojiStatusCollectible) new_emoji_status;
                     snData = new org.telegram.messenger.supernova.SuperNovaConfig.EmojiStatusData(c.document_id);
-                    snData.collectibleSlug = c.slug != null ? c.slug : "";
+                    snData.collectibleId = c.collectible_id != 0 ? c.collectible_id : c.document_id;
+                    snData.patternDocumentId = c.pattern_document_id;
+                    snData.collectibleSlug = !TextUtils.isEmpty(c.slug) ? c.slug : ("SuperNova-" + c.document_id);
                     snData.collectibleTitle = c.title != null ? c.title : "";
                     snData.centerColor = c.center_color;
                     snData.edgeColor = c.edge_color;
@@ -18260,6 +18262,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         if (currentUser != null) {
                             currentUser.id = update.user_id;
                             currentUser.emoji_status = update.emoji_status;
+                            org.telegram.messenger.supernova.SuperNovaConfig.applyUserVisuals(currentUser);
                             if (UserObject.isUserSelf(currentUser)) {
                                 getNotificationCenter().postNotificationName(NotificationCenter.userEmojiStatusUpdated, currentUser);
                             }
